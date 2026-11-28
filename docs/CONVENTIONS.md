@@ -174,7 +174,7 @@ src/modules/financial/<m>/
 - Contain business rules, normalization, uniqueness checks or database access.
 - Inject repositories, Prisma or services.
 - Catch errors or build error responses.
-- Log with `console.log`.
+- Log with `console` directly (use `logger`, [Section 16](#16-formatting-and-static-analysis)).
 
 ---
 
@@ -383,11 +383,11 @@ The tooling is the source of truth: [`eslint.config.mjs`](../eslint.config.mjs) 
 
 **MUST**
 - `npm run lint` with 0 errors and `npm run check:ts` passing; CI runs both on pull requests and before deploying.
+- Log through `logger` from `@shared/logging/logger`: `logger.warn('event_name', { field: value })`. It writes one JSON line and adds the request id from the request context. Name the event in `snake_case`, put the data in fields, and never log a header, a body, a query string, a token, a key or a connection string. Add a new event to the table in [ARCHITECTURE.md §9](ARCHITECTURE.md#logging-and-the-request-id).
 - No new lint warnings. The two existing warnings are legacy ([Section 19](#19-code-that-should-not-be-copied)).
 
 **SHOULD**
 - Run `npm run lint:fix` to apply alignment and other fixable rules.
-- Log with `console.warn`/`console.error`, as `errorHandler` and `prismaCall` do.
 
 ---
 
@@ -446,13 +446,12 @@ Confirmed issues present in the committed code. Do not use them as references.
 | 4 | Cross-field rule validated only when all fields are in the PATCH | `UpdateFinancialFundTransactionUseCase` (credit/debit) | Updating one amount can produce a state the create rule forbids. | No established pattern yet; do not replicate. |
 | 5 | Unused `exists()` | All repositories | Dead code; 404 comes from `prismaCall`. | Omit unless a use case needs it ([§10](#10-repositories)). |
 | 6 | `Promise<X \| null>` on get-by-id | All 9 `GetById…UseCase` | They throw `NotFoundError` and never return `null`. | Declare `Promise<X>`. |
-| 7 | Treating the request child container as request-scoped | `requestContainerMiddleware` comments | Nothing is registered with a scoped lifecycle. | Do not depend on per-request instances ([§11](#11-dependency-injection)). |
-| 8 | `new AuthService()` inside middleware | `authMiddleware` | Bypasses DI. | Constructor injection ([§11](#11-dependency-injection)). |
-| 9 | Route specs mounted at non-real paths; redundant `reflect-metadata` imports | Currency, description, payment-method route specs; 27 use case specs | Inconsistent; the import is already in the setup. | [§14](#14-tests). |
-| 10 | `_amountDebit` assigned and unused without the disable comment | `financial-fund-transaction.routes.spec.ts` | Produces a lint warning. | [§14](#14-tests). |
-| 11 | Migration name typo | `add_collum_financial_bank_account_id_…` | Typo. | `add_column_…`. |
-| 12 | Previous OpenAPI model | Replaced in PR #18 | Diverged from runtime. | [§13](#13-openapi). |
-| 13 | `./usecases/index`, `./../repositories/...` | `ledger.controller.ts`, the 9 create use cases | Inconsistent import paths. | [§15](#15-imports). |
+| 7 | `new AuthService()` inside middleware | `authMiddleware` | Bypasses DI. | Constructor injection ([§11](#11-dependency-injection)). |
+| 8 | Route specs mounted at non-real paths; redundant `reflect-metadata` imports | Currency, description, payment-method route specs; 27 use case specs | Inconsistent; the import is already in the setup. | [§14](#14-tests). |
+| 9 | `_amountDebit` assigned and unused without the disable comment | `financial-fund-transaction.routes.spec.ts` | Produces a lint warning. | [§14](#14-tests). |
+| 10 | Migration name typo | `add_collum_financial_bank_account_id_…` | Typo. | `add_column_…`. |
+| 11 | Previous OpenAPI model | Replaced in PR #18 | Diverged from runtime. | [§13](#13-openapi). |
+| 12 | `./usecases/index`, `./../repositories/...` | `ledger.controller.ts`, the 9 create use cases | Inconsistent import paths. | [§15](#15-imports). |
 | 15 | Composite unique with nullable column | `FinancialCategory` (`parentCategoryId`) | Duplicates allowed at root level. | [§17](#17-database-and-prisma). |
 | 16 | List without a total order | The currency, payment method, bank account and fund repositories: `orderBy` is `undefined` when the request has no `orderBy`, and there is no `id` tie-breaker (the ledger, description, category, entry and fund transaction repositories have both) | `offset` pages can repeat or skip records. | Default order and `id` tie-breaker ([§10](#10-repositories)). |
 | 17 | Coerced `limit` and `offset` without an OpenAPI `type` | The list query schemas of currencies, payment methods, bank accounts and funds | Documented as `number \| null`. | `.openapi({ type: 'integer', ... })` ([§7](#7-schemas-and-validation)). |

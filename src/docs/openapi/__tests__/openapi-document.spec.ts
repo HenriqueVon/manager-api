@@ -147,6 +147,14 @@ describe('OpenAPI document', () => {
         }
       });
     });
+
+    it('should document the x-request-id header on every shared response and in the description', () => {
+      for (const [name, response] of Object.entries<any>(document.components.responses)) {
+        expect(response.headers?.['x-request-id'], name).toBeDefined();
+      }
+
+      expect(document.info.description).toContain('x-request-id');
+    });
   });
 
   describe('integrity', () => {

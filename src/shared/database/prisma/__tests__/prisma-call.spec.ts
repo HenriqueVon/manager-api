@@ -19,13 +19,17 @@ describe('prismaCall', () => {
   });
 
   it('should translate P2002 (unique constraint) into ConflictError', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 
     const promise = prismaCall(async () => {
       throw knownRequestError('P2002', { modelName: 'Ledger', target: ['name'] });
     });
 
     await expect(promise).rejects.toBeInstanceOf(ConflictError);
+
+    // Which model and columns conflicted, never the values
+    const line = JSON.parse(warn.mock.calls.at(-1)![0] as string);
+    expect(line).toMatchObject({ level: 'warn', event: 'unique_constraint_violation', model: 'Ledger', fields: ['name'] });
   });
 
   it('should translate P2025 (record not found) into NotFoundError', async () => {

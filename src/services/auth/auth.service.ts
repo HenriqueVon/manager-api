@@ -1,6 +1,7 @@
 import { injectable } from 'tsyringe';
 import { Unauthorized, UpstreamAuthError } from '@shared/errors/app-error';
 import { env } from '@config/env';
+import { logger } from '@shared/logging/logger';
 
 export type TokenResponse = {
   accessToken  : string;
@@ -99,7 +100,7 @@ export class AuthService {
       });
     } catch (error) {
       // The message says why (timeout, DNS, refused) and carries no header or body values
-      console.error({ event: 'AUTH_API_UNREACHABLE', path, error: error instanceof Error ? error.message : String(error) });
+      logger.error('auth_api_unreachable', { path, error: error instanceof Error ? error.message : String(error) });
       throw unavailable();
     }
 
@@ -123,7 +124,7 @@ export class AuthService {
     // A 5xx is a failure of the authentication API. CLIENT_INVALID means the API key or the client
     // secret of this API is wrong, which the user cannot fix: it must not look like an expired session.
     if (response.status >= 500 || code === 'CLIENT_INVALID') {
-      console.error({ event: 'AUTH_API_FAILED', path, status: response.status, code });
+      logger.error('auth_api_failed', { path, status: response.status, code });
       return unavailable();
     }
 
