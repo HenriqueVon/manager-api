@@ -571,7 +571,7 @@ The flow is **repository token → repository implementation**, registered as a 
 
 ### Child container per request
 
-1. [`requestContainerMiddleware`](../src/shared/http/middlewares/request-container.middleware.ts) sets `req.container = container.createChildContainer()`.
+1. [`requestContainerMiddleware`](../src/shared/http/middlewares/request-container.middleware.ts) sets `req.container = container.createChildContainer()` and starts the request context that carries the request id.
 2. [`controllerAdapter`](../src/shared/http/controller.adapter.ts) resolves the controller from `req.container`.
 
 ### Current scope limitations
@@ -641,13 +641,13 @@ Current runtime behavior:
 | Situation | Who handles it | Status | Response body |
 |---|---|---|---|
 | Invalid params/query/body | `validateRequest` (responds directly, does **not** reach `errorHandler`) | 400 | `{ message: 'Invalid params' \| 'Invalid query' \| 'Invalid body', errors, issues: [{ path, message, code }] }` |
-| `AppError` subclasses | [`errorHandler`](../src/shared/http/middlewares/error-handlers.middleware.ts) (logs with `console.warn`) | `err.statusCode` | `{ message, code }` |
+| `AppError` subclasses | [`errorHandler`](../src/shared/http/middlewares/error-handlers.middleware.ts) (logs `app_error`) | `err.statusCode` | `{ message, code }` |
 | `ConflictError` (use case duplicate check, or Prisma `P2002`/`P2003` via `prismaCall`) | `errorHandler` | 409 | `{ message, code: 'CONFLICT' }` |
 | `NotFoundError` (get-by-id use cases, or Prisma `P2025` via `prismaCall` on update/delete of a missing record) | `errorHandler` | 404 | `{ message: 'Resource not found', code: 'NOT_FOUND' }` |
 | `BadRequestError` (fund-transaction rule) | `errorHandler` | 400 | `{ message, code: 'BAD_REQUEST' }` |
 | Missing `x-api-key` / missing or invalid `Authorization` / token rejected by auth API | `errorHandler` | 401 | `{ message, code: 'UNAUTHORIZED' }` |
 | Wrong `x-api-key` | `errorHandler` | 403 | `{ message: 'Invalid API key', code: 'FORBIDDEN' }` |
-| Prisma errors other than `P2002`/`P2003`/`P2025` | `errorHandler` (logs with `console.error`) | **500** | `{ message: 'Internal server error' }` |
+| Prisma errors other than `P2002`/`P2003`/`P2025` | `errorHandler` (logs `unhandled_error`) | **500** | `{ message: 'Internal server error' }` |
 | Malformed JSON body (`express.json()` parse error `entity.parse.failed`) | `errorHandler` (translates it to `BadRequestError`) | 400 | `{ message: 'Malformed JSON body', code: 'BAD_REQUEST' }` |
 | JSON body above the parser's limit (`entity.too.large`) | `errorHandler` (translates it to `PayloadTooLargeError`) | 413 | `{ message: 'Payload too large', code: 'PAYLOAD_TOO_LARGE' }` |
 | Network failure calling the auth API | `errorHandler` | 500 | `{ message: 'Internal server error' }` |
@@ -671,14 +671,16 @@ Middleware order in [`src/app.ts`](../src/app.ts):
 
 | # | Middleware | Effect |
 |---|---|---|
-| 1 | `express.json()` | Parses JSON bodies. |
-| 2 | `requestContainerMiddleware` | Sets `req.requestId` (not read anywhere else) and `req.container`. |
-| 3 | `apiKeyMiddleware` | Requires `x-api-key` equal to `API_KEY` (timing-safe compare). |
-| 3b | `authRoutes` | The `/v1/api/auth/*` session routes. They need only the API key. |
-| 4 | `authMiddleware` | Requires `Authorization: Bearer <token>`; `AuthService` calls `POST ${AUTH_API_URL}/auth/validate`. A refusal keeps the status and code of the authentication API; a failure of it is 503. |
-| 5 | `routes` | `/v1/api/...` module routers. |
-| 6 | `errorHandler` | Converts errors to responses (see [Section 12](#12-error-handling)). |
-| 7 | `GET /health` | Returns `{ ok: true, service: 'manager-api' }`. Registered after `errorHandler`. |
+| 1 | `requestIdMiddleware` | Sets `req.requestId` and the `x-request-id` response header. |
+| 2 | `accessLogMiddleware` | Writes one `http_request` log line when the response finishes. |
+| 3 | `express.json()` | Parses JSON bodies. |
+| 4 | `requestContainerMiddleware` | Sets `req.container` and starts the request context that carries the request id. |
+| 5 | `apiKeyMiddleware` | Requires `x-api-key` equal to `API_KEY` (timing-safe compare). |
+| 5b | `authRoutes` | The `/v1/api/auth/*` session routes. They need only the API key. |
+| 6 | `authMiddleware` | Requires `Authorization: Bearer <token>`; `AuthService` calls `POST ${AUTH_API_URL}/auth/validate`. A refusal keeps the status and code of the authentication API; a failure of it is 503. |
+| 7 | `routes` | `/v1/api/...` module routers. |
+| 8 | `errorHandler` | Converts errors to responses (see [Section 12](#12-error-handling)). |
+| 9 | `GET /health` | Returns `{ ok: true, service: 'manager-api' }`. Registered after `errorHandler`. |
 
 The local server ([`src/local.ts`](../src/local.ts)) wraps `app` in an outer Express server that mounts `/docs` → `openApiRoutes` **before** `app` (only if `NODE_ENV !== 'production'` and `DOCS_ENABLED=true`). The Lambda handler uses `app` directly and has no `/docs`.
 
@@ -902,6 +904,8 @@ When adding a required variable, check all four places.
 16. **OpenAPI examples that break a business rule.** `openapi-contract.spec.ts` sends each documented example through the real use cases, with a repository mock whose `findById` answers only for the example's own id. An example that a use case rejects (e.g. a category whose `parentCategoryId` equals its own id) makes the contract spec fail with that error.
 17. **Line endings.** [`.gitattributes`](../.gitattributes) sets `* text=auto eol=lf`, so every text file is committed and checked out with LF, whatever the editor or `core.autocrlf` of the machine. A file saved with CRLF is normalized by Git on `git add` (a warning like `CRLF will be replaced by LF` is expected), and `sed -i` in Git Bash never shows a whole-file diff. If an old checkout still shows files as modified only by their line endings, run `git add --renormalize .` and check that `git diff --cached --ignore-cr-at-eol` is empty.
 18. **A lockfile that works on your machine but fails `npm ci` on the CI.** The CI runs on Linux. A lockfile generated on Windows or macOS can leave out optional dependencies of other platforms, and `npm ci` then stops with `Missing: <package> from lock file`. After you change a dependency, regenerate the lockfile on Linux with the Node of the CI and check `npm ci` there before the push. Run the check on a copy of the project, so the container never touches your `node_modules`: `docker run --rm -v "${PWD}:/src:ro" node:24-slim sh -c "mkdir /w && cp /src/package.json /src/package-lock.json /w && cd /w && npm ci --ignore-scripts"` (PowerShell; use `$(pwd)` in a POSIX shell). To regenerate the lockfile itself, run `npm install --package-lock-only` in the same kind of container. Dependabot pull requests do not have this problem: they run on Linux ([dependabot.yml](../.github/dependabot.yml) groups minor and patch updates weekly and GitHub Actions monthly, and ignores the major versions of `express`, `@types/express` and `serverless`, which are explicit decisions).
+19. **Logging with `console`, or logging request data.** Use `logger`, which writes one JSON line and adds the request id, and never log a header, a body, a query string, a key or a connection string ([CONVENTIONS.md §16](CONVENTIONS.md#16-formatting-and-static-analysis)). In a spec that goes through `app`, spy on `console.info` too: the access log writes a line for every request.
+20. **Losing the request id in a new place.** The request context starts in `requestContainerMiddleware`, after the body parser, because the parser continues from a stream event that would drop a context started earlier. Code that runs before it, or in an event listener such as `res.on('finish')`, gets no id from the context and must pass `requestId` explicitly, as `accessLogMiddleware` and `errorHandler` do.
 
 ---
 

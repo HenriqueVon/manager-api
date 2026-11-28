@@ -233,6 +233,7 @@ describe('AuthService', () => {
       await expect(sut.refresh('session.secret', {})).rejects.toBeDefined();
 
       const logged = JSON.stringify(vi.mocked(console.error).mock.calls);
+      expect(logged).toContain('auth_api_unreachable');
       expect(logged).not.toContain('session.secret');
     });
   });

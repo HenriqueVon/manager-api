@@ -9,7 +9,7 @@ function respond(error: unknown) {
   const res = { status, set: vi.fn() } as unknown as Response;
 
   vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-  errorHandler(error, { path: '/x', method: 'POST' } as Request, res, vi.fn());
+  errorHandler(error, { path: '/x', method: 'POST', requestId: 'req-1' } as Request, res, vi.fn());
 
   return { status, json };
 }
@@ -44,5 +44,24 @@ describe('errorHandler', () => {
 
     const conflict = respond(new ConflictError());
     expect(conflict.json).toHaveBeenCalledWith({ message: 'Resource already exists', code: 'CONFLICT' });
+  });
+
+  it('should log an application error as app_error, with the request id', () => {
+    respond(new NotFoundError());
+
+    const line = JSON.parse(vi.mocked(console.warn).mock.calls.at(-1)![0] as string);
+    expect(line).toMatchObject({ level: 'warn', event: 'app_error', requestId: 'req-1', status: 404, code: 'NOT_FOUND', method: 'POST', path: '/x' });
+  });
+
+  it('should answer 500 and log an unexpected error as unhandled_error', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const { status, json } = respond(new TypeError('boom'));
+
+    expect(status).toHaveBeenCalledWith(500);
+    expect(json).toHaveBeenCalledWith({ message: 'Internal server error' });
+
+    const line = JSON.parse(vi.mocked(console.error).mock.calls.at(-1)![0] as string);
+    expect(line).toMatchObject({ level: 'error', event: 'unhandled_error', requestId: 'req-1', errorName: 'TypeError', errorMessage: 'boom' });
   });
 });

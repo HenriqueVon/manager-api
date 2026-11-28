@@ -7,6 +7,7 @@ import { app } from '../app';
 // bearer token for everything else
 describe('App authentication order', () => {
   beforeEach(() => {
+    vi.spyOn(console, 'info').mockImplementation(() => undefined);
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   });
 

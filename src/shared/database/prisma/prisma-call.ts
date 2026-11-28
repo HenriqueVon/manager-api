@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { ConflictError, NotFoundError } from '../../errors/app-error';
+import { logger } from '../../logging/logger';
 
 function extractUniqueFields(err: any): string[] | undefined {
   // Prisma Adapter format
@@ -24,13 +25,8 @@ export async function prismaCall<T>(fn: () => Promise<T>): Promise<T> {
         const model = (err.meta as any)?.modelName;
         const fields = extractUniqueFields(err);
 
-        const suffix =
-          model && fields?.length
-            ? ` (${model}.${fields.join(', ')})`
-            : model
-              ? ` (${model})`
-              : '';
-        console.error(`Unique constraint violation${suffix}`);
+        // Which model and columns conflicted, never the values
+        logger.warn('unique_constraint_violation', { model, fields });
         throw new ConflictError();
       }
 

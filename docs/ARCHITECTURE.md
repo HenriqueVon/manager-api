@@ -187,11 +187,13 @@ Traced for `POST /v1/api/financial/funds/transactions`. Every module follows the
 1. **Entry.** In Lambda, [`handler.ts`](../src/handler.ts) adapts the event into Express. Locally, [`local.ts`](../src/local.ts) listens on `PORT` with an outer Express server; when `env.nodeEnv !== 'production'` and `env.docsEnabled` it serves `/docs` first (before the API key check), then delegates everything to `app`. The Lambda never serves `/docs`.
 
 2. **Global middleware**, in the order registered in [`app.ts`](../src/app.ts):
-   1. `express.json()`.
-   2. **Request container:** [`requestContainerMiddleware`](../src/shared/http/middlewares/request-container.middleware.ts) sets `req.requestId` (random UUID if absent) and `req.container = container.createChildContainer()`.
-   3. **API key:** [`apiKeyMiddleware`](../src/shared/http/middlewares/api-key.middleware.ts) reads `x-api-key`. It throws `Unauthorized` (401) if the header is missing and `Forbidden` (403) if it does not match `env.apiKey`, using a timing-safe comparison ([`safe-compare.ts`](../src/shared/security/safe-compare.ts)).
-   4. **Session routes:** `app.use(authRoutes)` mounts `/v1/api/auth/*` (see [Section 10](#10-authentication-and-security-boundary)). They need the API key but no Bearer token.
-   5. **Authentication:** [`authMiddleware`](../src/shared/http/middlewares/auth.middleware.ts) creates `new AuthService()` and calls `authenticate(req.header('authorization'))`. It expects `Bearer <token>` and validates it with `POST ${AUTH_API_URL}/auth/validate` ([`auth.service.ts`](../src/services/auth/auth.service.ts)). Every route registered after it requires a valid token.
+   1. **Request id:** [`requestIdMiddleware`](../src/shared/http/middlewares/request-id.middleware.ts) sets `req.requestId` (the API Gateway request id on Lambda, a valid `x-request-id` sent by the caller, or a new UUID) and returns it in the `x-request-id` response header.
+   2. **Access log:** [`accessLogMiddleware`](../src/shared/http/middlewares/access-log.middleware.ts) writes one `http_request` log line when the response finishes.
+   3. `express.json()`. A malformed or oversized body raises an error that `errorHandler` turns into 400 or 413; steps 1 and 2 come first so that these responses also have the id and a log line.
+   4. **Request container:** [`requestContainerMiddleware`](../src/shared/http/middlewares/request-container.middleware.ts) sets `req.container = container.createChildContainer()` and starts the request context that carries the request id (see [Section 9](#logging-and-the-request-id)).
+   5. **API key:** [`apiKeyMiddleware`](../src/shared/http/middlewares/api-key.middleware.ts) reads `x-api-key`. It throws `Unauthorized` (401) if the header is missing and `Forbidden` (403) if it does not match `env.apiKey`, using a timing-safe comparison ([`safe-compare.ts`](../src/shared/security/safe-compare.ts)).
+   6. **Session routes:** `app.use(authRoutes)` mounts `/v1/api/auth/*` (see [Section 10](#10-authentication-and-security-boundary)). They need the API key but no Bearer token.
+   7. **Authentication:** [`authMiddleware`](../src/shared/http/middlewares/auth.middleware.ts) creates `new AuthService()` and calls `authenticate(req.header('authorization'))`. It expects `Bearer <token>` and validates it with `POST ${AUTH_API_URL}/auth/validate` ([`auth.service.ts`](../src/services/auth/auth.service.ts)). Every route registered after it requires a valid token.
 
 3. **Routing.** [`routes.ts`](../src/routes.ts) dispatches to `financialFundTransactionRoute`. This router is mounted **before** `/financial/funds`, so the funds router's `/:id` route does not capture `transactions`.
 
@@ -213,7 +215,6 @@ Traced for `POST /v1/api/financial/funds/transactions`. Every module follows the
 
 Notes:
 - `GET /health` is registered after `errorHandler`, and after the API key and authentication middleware. It therefore requires both a valid API key and a valid Bearer token.
-- `req.requestId` is set but not read anywhere else in the codebase.
 
 ---
 
@@ -317,7 +318,7 @@ All write operations go through `prismaCall`; no read operation does. Only `Fina
 
 [`src/shared/database/prisma/prisma-call.ts`](../src/shared/database/prisma/prisma-call.ts):
 - Catches `Prisma.PrismaClientKnownRequestError` and translates three codes:
-  - **`P2002`** (unique constraint violation): logs the model and fields, then throws `ConflictError` (409);
+  - **`P2002`** (unique constraint violation): logs `unique_constraint_violation` with the model and fields (never the values), then throws `ConflictError` (409);
   - **`P2025`** (record to update or delete not found): throws `NotFoundError` (404);
   - **`P2003`** (foreign key violation): throws `ConflictError('Operation conflicts with related records')` (409). This covers a related id that does not exist or belongs to another ledger, a `ledgerId` change that no longer matches the related records, and deleting or moving a record that is still referenced.
 - Rethrows every other error unchanged.
@@ -440,7 +441,7 @@ There are five distinct runtime behaviors.
   - `ConflictError`: uniqueness checks in create/update use cases, and `prismaCall` (P2002 unique violation, P2003 foreign-key violation).
   - `BadRequestError`: the fund-transaction create/update use cases, and `errorHandler` for malformed JSON bodies.
   - `PayloadTooLargeError`: `errorHandler`, for a JSON body above the body parser's limit.
-- [`errorHandler`](../src/shared/http/middlewares/error-handlers.middleware.ts) logs with `console.warn` and responds `err.statusCode` with `{ message, code }`.  A `ResourcesNotFoundError` or `ResourcesInUseError` adds `ids` to the body.
+- [`errorHandler`](../src/shared/http/middlewares/error-handlers.middleware.ts) logs `app_error` and responds `err.statusCode` with `{ message, code }`.  A `ResourcesNotFoundError` or `ResourcesInUseError` adds `ids` to the body.
 
 ### Body parser errors
 
@@ -457,11 +458,28 @@ There are five distinct runtime behaviors.
 
 ### Unexpected errors
 
-- Any non-`AppError` is logged with `console.error`.
+- Any non-`AppError` is logged as `unhandled_error`, with the error name, message and stack.
 - Response: `500 { message: 'Internal server error' }`.
 - This includes Prisma errors other than P2002/P2003/P2025 and body parser errors other than the two above. A network failure of the `fetch` call in `AuthService` is not unexpected: it becomes `503 AUTH_API_UNAVAILABLE`.
 
 Use cases for update and delete do not check that the record exists before calling the repository; the 404 for a missing record comes from `prismaCall` (P2025).
+
+### Logging and the request id
+
+Everything that is logged goes through `logger` ([`src/shared/logging/logger.ts`](../src/shared/logging/logger.ts)), which writes **one JSON object per line** with `console.info`, `console.warn` or `console.error`, so CloudWatch Logs Insights can filter and group by field. The lines the application writes:
+
+| `event` | Level | Written by | Fields besides `time`, `level`, `event` and `requestId` |
+|---|---|---|---|
+| `http_request` | info | `accessLogMiddleware`, when the response finishes | `method`, `path` (no query string), `status`, `durationMs` |
+| `app_error` | warn | `errorHandler`, for an `AppError` | `status`, `code`, `message`, `method`, `path` |
+| `unhandled_error` | error | `errorHandler`, for anything else (the response is 500) | `method`, `path`, `errorName`, `errorMessage`, `stack` |
+| `unique_constraint_violation` | warn | `prismaCall` | `model`, `fields`, never the values |
+| `auth_api_unreachable` | error | `AuthService`, when the `fetch` fails (timeout, DNS, refused) | `path`, `error` (the message, without headers or bodies) |
+| `auth_api_failed` | error | `AuthService`, for a 5xx or `CLIENT_INVALID` from auth-api | `path`, `status`, `code` |
+
+The **request id** is set by `requestIdMiddleware` ([Section 4](#4-request-lifecycle)) and returned in the `x-request-id` header of every response. It reaches code that has no `req` through an `AsyncLocalStorage` ([`request-context.ts`](../src/shared/logging/request-context.ts)): `logger` reads it, so `prismaCall` and `AuthService` log the id of the request without receiving it. Two places pass it explicitly, because the context is not started yet or not reachable there: the access log (a `finish` listener) and `errorHandler` (a body parser error happens before the context starts). The id is not sent to auth-api.
+
+Rules: use `logger`, never `console` directly; log events and fields, not sentences; never log a header, a body, a query string, a token, a key or a connection string.
 
 ---
 
@@ -490,7 +508,7 @@ The user is authenticated by the authentication API (auth-api), which manager-ap
 | `400` | `400` `BAD_REQUEST` |
 | `5xx`, not JSON, timeout, network failure, or `401` `CLIENT_INVALID` | `503` `AUTH_API_UNAVAILABLE` |
 
-`CLIENT_INVALID` means `AUTH_API_KEY` or `AUTH_CLIENT_SECRET` is wrong, which the user cannot fix and must not look like an expired session, so it becomes a `503` and is logged as `AUTH_API_FAILED`. A `503` is not a session problem: the frontend must not log the user out.
+`CLIENT_INVALID` means `AUTH_API_KEY` or `AUTH_CLIENT_SECRET` is wrong, which the user cannot fix and must not look like an expired session, so it becomes a `503` and is logged as `auth_api_failed`. A `503` is not a session problem: the frontend must not log the user out.
 
 **Identity and authorization:**
 - **Decision: manager-api is single-user for now** ([issue #19](https://github.com/HenriqueVon/manager-api/issues/19)). Authentication only establishes that the caller is allowed to use the API; there is no data ownership.
@@ -547,7 +565,7 @@ The user is authenticated by the authentication API (auth-api), which manager-ap
 
 Configuration:
 - Vitest ([`vitest.config.ts`](../vitest.config.ts)) with `globals: true`, `environment: 'node'`, `clearMocks: true`.
-- Setup files: `config/zod-openapi.ts` and `test/setup.ts` (`reflect-metadata`).
+- Setup files: `config/zod-openapi.ts` and `test/setup.ts` (`reflect-metadata` and test values for the required environment variables).
 - Vitest aliases are defined for `@modules`, `@services`, `@shared`, `@config` and `@docs`.
 
 There are 52 spec files: 48 co-located in each module's `__tests__/` folder, one for `prismaCall` and three for the OpenAPI documentation.
@@ -573,6 +591,16 @@ There are 52 spec files: 48 co-located in each module's `__tests__/` folder, one
 
 - [`prisma-call.spec.ts`](../src/shared/database/prisma/__tests__/prisma-call.spec.ts) checks the P2002 → `ConflictError`, P2003 → `ConflictError` and P2025 → `NotFoundError` translations and that other errors are rethrown unchanged.
 
+### Logging and global middleware tests
+
+| Spec | What it checks |
+|---|---|
+| [`logger.spec.ts`](../src/shared/logging/__tests__/logger.spec.ts) | One JSON line per call on the console method of its level, the request id from the context, across awaits and apart for concurrent requests. |
+| [`request-id.middleware.spec.ts`](../src/shared/http/middlewares/__tests__/request-id.middleware.spec.ts) | A new UUID, a valid caller `x-request-id` kept, an invalid one ignored, and the API Gateway id preferred. |
+| [`access-log.middleware.spec.ts`](../src/shared/http/middlewares/__tests__/access-log.middleware.spec.ts) | One `http_request` line per response, with the real status, and no query string. |
+| [`request-container.middleware.spec.ts`](../src/shared/http/middlewares/__tests__/request-container.middleware.spec.ts) | The child container, and the request id reachable from the context after the body parser and awaits. |
+| [`app.logging.spec.ts`](../src/__tests__/app.logging.spec.ts) | The `x-request-id` header on every kind of response, the same id on the access and error lines, and no API key, header value or query string in the logs. |
+
 ### OpenAPI tests (3 files)
 
 Located in [`src/docs/openapi/__tests__/`](../src/docs/openapi/__tests__). Required environment variables are set by [`src/test/setup.ts`](../src/test/setup.ts), which Vitest runs before every spec.
@@ -588,7 +616,7 @@ The contract spec keeps an explicit table of modules (model, repository token, p
 ### Layers without tests
 
 - `controllerAdapter` error paths, and controllers beyond the success paths exercised by the contract spec.
-- Global middleware: request container (API key and error handler are exercised by `openapi-errors.spec.ts`; the order of API key, session routes and authentication by `src/__tests__/app.auth.spec.ts`).
+- The order of the whole global middleware chain is covered only in parts: request id and access log by `app.logging.spec.ts`; API key, session routes and authentication by `app.auth.spec.ts`; API key and error handler by `openapi-errors.spec.ts`.
 - The external authentication API itself: `AuthService` is tested with a mocked `fetch`, never against a real auth-api.
 - DI container registrations (`shared/container/index.ts`).
 - Repository implementations, Prisma, the database and migrations.
@@ -669,7 +697,7 @@ Listed factually. No fixes are proposed in this document.
 **Code-level oddities**
 
 12. All nine get-by-id use cases declare `Promise<X | null>` but never return `null`.
-13. `exists()` is declared and implemented in all repositories but is never called by application code (the OpenAPI contract spec only mocks it). `IdParamsDto` is declared but unused. `req.requestId` is set but never read.
+13. `exists()` is declared and implemented in all repositories but is never called by application code (the OpenAPI contract spec only mocks it). `IdParamsDto` is declared but unused.
 14. The lists that do not filter (currencies, payment methods, bank accounts and funds) pass empty filters, so the `findMany` filter support of their repositories is not reachable through the HTTP API.
 15. `package.json` lists the npm package `crypto` as a dependency, while the code imports `crypto` (resolved to the Node built-in). `typescript-eslint` is listed under `dependencies`.
 16. The repository `README.md` contains only the project title.
