@@ -863,7 +863,7 @@ Wrapping the migration SQL in `BEGIN;` / `COMMIT;` (the migration step above) av
    Read it through `env` (e.g. `env.apiKey`), never through `process.env`.
 2. **Local development:** add it to your `.env`, and add it to [`.env.example`](../.env.example) so others know it exists.
 3. **Serverless:** to make it available in Lambda, add it to `provider.environment` in [`serverless.yml`](../serverless.yml), e.g. `MY_VAR: ${env:MY_VAR}`. `.env*` files are excluded from the deployment package, so `dotenv` will not supply values in Lambda.
-4. **CI/CD:** the deploy jobs in [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) set `NODE_ENV`, `DATABASE_URL`, `API_KEY`, `AUTH_API_KEY` and `AUTH_CLIENT_SECRET` (secrets) and `AUTH_API_URL` (variable) for `serverless deploy`. A new variable must be added to both `deploy-dev` and `deploy-prod`, typically from GitHub secrets or vars.
+4. **CI/CD:** the deploy jobs in [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) set `NODE_ENV` and take `DATABASE_URL`, `API_KEY`, `AUTH_API_URL`, `AUTH_API_KEY` and `AUTH_CLIENT_SECRET` from GitHub secrets for `serverless deploy`. A new variable must be added to both `deploy-dev` and `deploy-prod`, typically from GitHub secrets or vars.
 
 **The risk:** a variable that is required in `env.ts` and listed in `.env.example` but missing from `serverless.yml` `provider.environment` or from the CI deploy `env`. Locally it works because `.env` is loaded; in the Lambda the app throws at startup. `AUTH_API_KEY` must exist as a secret in the GitHub environments `dev` and `prd` before the next deploy.
 
