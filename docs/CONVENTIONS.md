@@ -337,6 +337,8 @@ Details and flow: [ARCHITECTURE.md §11](ARCHITECTURE.md#11-openapi-documentatio
 - In route specs, mock `controllerAdapter` (`vi.mock('@shared/http/controller.adapter', ...)`) and test validation and routing only.
 - Do not set environment variables in a spec. `src/test/setup.ts`, which Vitest runs before every spec, sets test values for the variables that `src/config/env.ts` requires (`DATABASE_URL`, `API_KEY`, `AUTH_API_URL`, `AUTH_API_KEY`); `dotenv` does not override them, so a spec never reads the developer's real values for them. Add a test value there for a new required variable.
 - Keep `npm run test:run` green, including the OpenAPI specs.
+- Test what only the database shows (constraints, foreign keys, transactions, sums, ordering) in an integration spec: `<m>.repository.integration.spec.ts` in the module's `__tests__/`, with the real repository (`new <M>Repository()`) and no mocks. Call `resetDatabase()` in `beforeEach` and `closeDatabase()` in `afterAll` ([`src/test/integration/database.ts`](../src/test/integration/database.ts)), and create the data each test needs with `prisma` or the repository. Keep `npm run test:integration` green; the CI job `integration` runs it.
+- Never point `TEST_DATABASE_URL` at a database that holds data you want to keep: the integration tests delete every row. The database name must end with `_test`.
 
 **SHOULD**
 - Name the use case spec after the class, `describe('CreateLedgerUseCase')`, and every case `it('should …')`.

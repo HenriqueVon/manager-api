@@ -69,7 +69,7 @@ Follow [docs/CONVENTIONS.md](docs/CONVENTIONS.md):
 - Never write to the production database. The user applies production changes.
 - Read-only queries: state the query and the target database before running them.
 - Check the impact on constraints, relations and referential actions, and on existing data. Provide diagnostic queries when a constraint could fail.
-- Integrity changes need tests. When behavior can only be verified against a real database (no DB tests exist yet), say so explicitly.
+- Integrity changes need tests. Behavior that only a real database shows (constraints, foreign keys, transactions) goes in an integration spec (`*.integration.spec.ts`, `npm run test:integration`), which runs against PostgreSQL in the CI job `integration`. If you could not run it, say so explicitly.
 
 ## 8. Tests and Verification
 
