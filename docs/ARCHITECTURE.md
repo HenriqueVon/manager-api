@@ -47,6 +47,8 @@ A `Ledger` is the parent record for bank accounts, funds, categories, entries an
 
 ### Deployment
 
+How the app behaves on Lambda (cold starts, database connections, limits) and what is not configured yet is in [SERVERLESS.md](SERVERLESS.md).
+
 - [`serverless.yml`](../serverless.yml) deploys a **single Lambda function** (`api`, Node 24, `sa-east-1`) bundled with esbuild. It receives every request through HTTP API routes `/` and `/{proxy+}`.
 - [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) runs a `validate` job (`npm ci`, `prisma generate`, lint, `tsc --noEmit`, tests) on pushes to `develop`/`main`, on pull requests targeting them and on manual dispatch. It also runs an `integration` job: the integration specs against a throwaway PostgreSQL service container, after applying every committed migration to it and checking that the result matches `schema.prisma` ([Section 12](#12-testing-architecture)). On pushes it then deploys `develop` → `dev` stage and `main` → `prod` stage. The migrate and deploy jobs are guarded by `github.ref`, so pull requests only run `validate` and `integration`.
 - Each stage has a `migrate-<stage>` job (`migrate-dev`, `migrate-prod`) that runs `npm run prisma:migrate:prod` (`prisma migrate deploy`) with the environment's `DATABASE_URL` secret. `migrate-<stage>` has `needs: [validate, integration]` and `deploy-<stage>` has `needs: [validate, migrate-<stage>]`, so migrations are applied before `serverless deploy` and the deploy does not run if a migration fails. Each migrate job uses the same GitHub environment as its deploy job (`prd` requires reviewers) and a `concurrency` group per stage.
@@ -520,7 +522,29 @@ The user is authenticated by the authentication API (auth-api), which manager-ap
 - [`config/env.ts`](../src/config/env.ts) validates every variable with a Zod schema at module load. `DATABASE_URL`, `API_KEY`, `AUTH_API_URL` (an http or https URL) and `AUTH_API_KEY` are required. A missing or invalid value throws one error that lists every problem, never the values. An empty value counts as not set.
 - `AUTH_CLIENT_SECRET` is optional (only for a confidential Client) and `AUTH_API_TIMEOUT_MS` defaults to 5000 (a positive integer).
 - `PORT` defaults to 3000 (1 to 65535), `NODE_ENV` to `development` (only `development`, `test` or `production`), `DB_POOL_MAX` to 2 (1 to 20) and `DOCS_ENABLED` to `false` (only `true` or `false`, exposed as a boolean).
-- [`serverless.yml`](../serverless.yml) forwards `NODE_ENV`, `DATABASE_URL`, `API_KEY`, `AUTH_API_URL`, `AUTH_API_KEY`, `AUTH_CLIENT_SECRET` and `AUTH_API_TIMEOUT_MS` to the Lambda environment, and the deploy jobs set them from GitHub (`AUTH_API_URL` is a variable, the others are secrets).
+- [`serverless.yml`](../serverless.yml) forwards `NODE_ENV`, `DATABASE_URL`, `API_KEY`, `AUTH_API_URL`, `AUTH_API_KEY`, `AUTH_CLIENT_SECRET` and `AUTH_API_TIMEOUT_MS` to the Lambda environment, and the deploy jobs set `NODE_ENV` and take `DATABASE_URL`, `API_KEY`, `AUTH_API_URL`, `AUTH_API_KEY` and `AUTH_CLIENT_SECRET` from GitHub secrets (`AUTH_API_TIMEOUT_MS` keeps the default of `serverless.yml`).
+
+### Limits of the keys and how to rotate them
+
+`API_KEY` is a static shared secret. It is enough to keep out callers that do not know it, and nothing more:
+
+- **It identifies no one.** The API cannot tell who called, only that the caller knew the key. Identity comes from the Bearer token; under the single-user decision above, nothing else is checked.
+- **One key for every caller.** Changing it affects all callers at once.
+- **It must stay secret.** Anything that runs in a browser or a mobile app can be read by its user, so a front end must not hold `API_KEY`; the calls go through a backend.
+- **No browser support.** The app sets no CORS headers and no security headers (such as those of `helmet`), because it is called server to server.
+- **No rate limit per caller.** The throttle of the gateway is global ([SERVERLESS.md](SERVERLESS.md#concurrency-and-throttling)); one caller can use the whole budget.
+- **A leaked key removes the first of the two checks.** Until it is rotated, the Bearer token is the only protection of the routes behind it, and the session routes (`/auth/*`) have none other.
+- **No expiry and no automatic rotation.**
+
+The application accepts exactly one `API_KEY`, so a rotation has a short window in which callers that have not changed yet get `403`:
+
+1. Generate a new key (`node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`).
+2. Update the `API_KEY` secret in the GitHub environment (`dev` or `prd`) and run the deploy workflow, which redeploys the function with the new value.
+3. Update every caller at the same moment, and watch the `http_request` lines with status `403` until they stop.
+
+`AUTH_API_KEY` and `AUTH_CLIENT_SECRET` belong to the Client of this API in auth-api: the new value is issued there, then the GitHub secret is updated and the function redeployed. Until both sides match, requests fail with `503` `AUTH_API_UNAVAILABLE` (`CLIENT_INVALID`, logged as `auth_api_failed`).
+
+If the window of a rotation is not acceptable, accepting a second `API_KEY` during it is a change to a security control: treat it as a decision, not as a task.
 
 ---
 
