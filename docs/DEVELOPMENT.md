@@ -704,7 +704,7 @@ The local server ([`src/local.ts`](../src/local.ts)) wraps `app` in an outer Exp
 
 ## 14. Testing
 
-Tests use Vitest with Supertest, `globals: true`, `clearMocks: true`. Setup files are [`src/config/zod-openapi.ts`](../src/config/zod-openapi.ts) and [`src/test/setup.ts`](../src/test/setup.ts). Spec files live in `__tests__/` folders: 39 use case specs and 9 route specs inside the modules, one `prismaCall` spec in `src/shared/database/prisma/__tests__/` and three OpenAPI specs in `src/docs/openapi/__tests__/`. Integration specs (`*.integration.spec.ts`) are excluded from `npm run test:run`; see [Integration tests](#integration-tests).
+Tests use Vitest with Supertest, `globals: true`, `clearMocks: true`. Setup files are [`src/config/zod-openapi.ts`](../src/config/zod-openapi.ts) and [`src/test/setup.ts`](../src/test/setup.ts). Spec files live in `__tests__/` folders: 60 use case specs and 20 route specs inside the modules, and 14 more next to the code they test (`src/config`, `src/services/auth`, `src/shared`, `src/__tests__`, with the three OpenAPI specs in `src/docs/openapi/__tests__/`). Integration specs (`*.integration.spec.ts`) are excluded from `npm run test:run`; see [Integration tests](#integration-tests).
 
 ### Use case tests
 
