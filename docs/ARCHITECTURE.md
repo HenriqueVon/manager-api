@@ -590,7 +590,7 @@ If the window of a rotation is not acceptable, accepting a second `API_KEY` duri
 Configuration:
 - Vitest ([`vitest.config.ts`](../vitest.config.ts)) with `globals: true`, `environment: 'node'`, `clearMocks: true`.
 - Setup files: `config/zod-openapi.ts` and `test/setup.ts` (`reflect-metadata` and test values for the required environment variables).
-- `*.integration.spec.ts` files are excluded from this config; they run with [`vitest.integration.config.ts`](../vitest.integration.config.ts) (see [Integration tests](#integration-tests-2-files)).
+- `*.integration.spec.ts` files are excluded from this config; they run with [`vitest.integration.config.ts`](../vitest.integration.config.ts) (see [Integration tests](#integration-tests-9-files)).
 - Vitest aliases are defined for `@modules`, `@services`, `@shared`, `@config` and `@docs`.
 
 There are 52 spec files: 48 co-located in each module's `__tests__/` folder, one for `prismaCall` and three for the OpenAPI documentation.
@@ -626,7 +626,7 @@ There are 52 spec files: 48 co-located in each module's `__tests__/` folder, one
 | [`request-container.middleware.spec.ts`](../src/shared/http/middlewares/__tests__/request-container.middleware.spec.ts) | The child container, and the request id reachable from the context after the body parser and awaits. |
 | [`app.logging.spec.ts`](../src/__tests__/app.logging.spec.ts) | The `x-request-id` header on every kind of response, the same id on the access and error lines, and no API key, header value or query string in the logs. |
 
-### Integration tests (2 files)
+### Integration tests (9 files)
 
 `npm run test:integration` runs the `*.integration.spec.ts` files with [`vitest.integration.config.ts`](../vitest.integration.config.ts), against the real PostgreSQL of `TEST_DATABASE_URL`. The CI job `integration` provides one in a service container; the repository has no local database setup.
 
@@ -637,8 +637,15 @@ There are 52 spec files: 48 co-located in each module's `__tests__/` folder, one
 |---|---|
 | [`ledger.repository.integration.spec.ts`](../src/modules/ledger/__tests__/ledger.repository.integration.spec.ts) | `prismaCall` against real Prisma errors: unique name → `ConflictError` with the `unique_constraint_violation` log (model and fields, never the values), P2025 → `NotFoundError`, delete of a ledger in use (`Restrict`) → `ConflictError`. Also the column limit, order with the id tie-breaker, pagination, search, `findIdsInUse` and `deleteMany`. |
 | [`financial-entry.repository.integration.spec.ts`](../src/modules/financial/financial-entry/__tests__/financial-entry.repository.integration.spec.ts) | The ledger-scoped composite foreign keys (a fund or category of another ledger is refused), `createMany` storing all or nothing, `Decimal` sums of `summarize`, `summarizeByMonth`, `summarizeByCategory` and `summarizeAging` (band limits included), `payMany` changing nothing when an id is missing or paid, the due date range, the search and the pagination. |
+| [`financial-currency.repository.integration.spec.ts`](../src/modules/financial/financial-currency/__tests__/financial-currency.repository.integration.spec.ts) | Unique name, the column limits, order and pagination, the 100 cap, and a currency kept by a fund or a bank account (`Restrict`). |
+| [`financial-description.repository.integration.spec.ts`](../src/modules/financial/financial-description/__tests__/financial-description.repository.integration.spec.ts) | Unique description, the search, the order with the id tie-breaker, and a description kept by an entry or a fund transaction. |
+| [`financial-payment-method.repository.integration.spec.ts`](../src/modules/financial/financial-payment-method/__tests__/financial-payment-method.repository.integration.spec.ts) | Unique name, the column limit, order, pagination and the 100 cap. |
+| [`financial-bank-account.repository.integration.spec.ts`](../src/modules/financial/financial-bank-account/__tests__/financial-bank-account.repository.integration.spec.ts) | Unique name, foreign keys to the ledger and the currency (`Restrict`), the `Decimal` balance, the filters, and an account kept by a fund transaction. |
+| [`financial-fund.repository.integration.spec.ts`](../src/modules/financial/financial-fund/__tests__/financial-fund.repository.integration.spec.ts) | Name unique only inside a ledger, the foreign keys, a fund with entries refusing to change ledger, the `Decimal` balance, and a fund kept by an entry or a fund transaction. |
+| [`financial-category.repository.integration.spec.ts`](../src/modules/financial/financial-category/__tests__/financial-category.repository.integration.spec.ts) | The hierarchy with its ledger-scoped composite foreign key (a parent of another ledger is refused), the unique name under a parent, the `CHECK` against a category being its own parent, the search and the order, and a category kept by a child, an entry or a fund transaction. One test records the known gap: duplicate root names are not blocked ([Section 15](#15-known-architectural-inconsistencies)). |
+| [`financial-fund-transaction.repository.integration.spec.ts`](../src/modules/financial/financial-fund-transaction/__tests__/financial-fund-transaction.repository.integration.spec.ts) | The three ledger-scoped composite foreign keys (fund, category and bank account), the `Decimal` amounts, the date column and its range filter (an exact date wins), the filters and the pagination with the id tie-breaker. |
 
-The other repositories have no integration spec yet.
+Every repository has an integration spec.
 
 ### OpenAPI tests (3 files)
 
@@ -658,7 +665,6 @@ The contract spec keeps an explicit table of modules (model, repository token, p
 - The order of the whole global middleware chain is covered only in parts: request id and access log by `app.logging.spec.ts`; API key, session routes and authentication by `app.auth.spec.ts`; API key and error handler by `openapi-errors.spec.ts`.
 - The external authentication API itself: `AuthService` is tested with a mocked `fetch`, never against a real auth-api.
 - DI container registrations (`shared/container/index.ts`).
-- Repository implementations other than `LedgerRepository` and `FinancialEntryRepository` (the migrations are checked by the `integration` job).
 - End-to-end requests through the full middleware chain (only the authentication order is covered, by `app.auth.spec.ts`).
 
 No coverage tool is configured in `package.json`. CI runs `npm run test:run` in the `validate` job and `npm run test:integration` in the `integration` job.

@@ -1,0 +1,261 @@
+import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest';
+import { prisma } from '@services/database/prisma/prisma.client';
+import { closeDatabase, resetDatabase } from '../../../../test/integration/database';
+import { FinancialFundTransactionRepository } from '../repositories/financial-fund-transaction.repository';
+import { CreateFinancialFundTransactionDto } from '../dtos';
+import { ConflictError, NotFoundError } from '@shared/errors/app-error';
+
+const MISSING_ID = 'ckl8p2x1a0000x8kq3b0c9a1z';
+
+const day = (date: string) => new Date(`${date}T00:00:00.000Z`);
+
+// Runs the real repository against PostgreSQL (see vitest.integration.config.ts): the three ledger-scoped
+// composite foreign keys (fund, category and bank account), the Decimal amounts, the date column and the
+// order of the pages.
+describe('FinancialFundTransactionRepository (PostgreSQL)', () => {
+  const sut = new FinancialFundTransactionRepository();
+
+  // Two ledgers. The first has a fund, a category and a bank account; the second has its own, which a
+  // transaction of the first ledger must not use.
+  let fixture: Awaited<ReturnType<typeof seed>>;
+
+  async function seed() {
+    const currency = await prisma.financialCurrency.create({ data: { name: 'REAL', symbol: 'R$' } });
+    const [ledger, otherLedger] = await Promise.all([
+      prisma.ledger.create({ data: { name: 'PERSONAL', type: 'FIAT' } }),
+      prisma.ledger.create({ data: { name: 'BUSINESS', type: 'FIAT' } }),
+    ]);
+    const [description, otherDescription] = await Promise.all([
+      prisma.financialDescription.create({ data: { description: 'SALARY' } }),
+      prisma.financialDescription.create({ data: { description: 'GROCERIES' } }),
+    ]);
+    const fund = (name: string, ledgerId: string) => prisma.financialFund.create({ data: { name, ledgerId, financialCurrencyId: currency.id } });
+    const category = (name: string, ledgerId: string) => prisma.financialCategory.create({ data: { name, ledgerId, type: 'INCOME' } });
+    const bankAccount = (name: string, ledgerId: string) =>
+      prisma.financialBankAccount.create({ data: { name, type: 'PERSONAL', ledgerId, financialCurrencyId: currency.id } });
+
+    return {
+      ledger,
+      otherLedger,
+      description,
+      otherDescription,
+      fund             : await fund('WALLET', ledger.id),
+      otherFund        : await fund('COMPANY', otherLedger.id),
+      category         : await category('INCOME', ledger.id),
+      otherCategory    : await category('SALES', otherLedger.id),
+      bankAccount      : await bankAccount('MAIN ACCOUNT', ledger.id),
+      otherBankAccount : await bankAccount('COMPANY ACCOUNT', otherLedger.id),
+    };
+  }
+
+  // A credit of the first ledger
+  function transaction(overrides: Partial<CreateFinancialFundTransactionDto> = {}): CreateFinancialFundTransactionDto {
+    return {
+      transactionDate        : day('2026-03-10'),
+      amountCredit           : 100,
+      amountDebit            : 0,
+      additionalDescription  : 'MARCH',
+      ledgerId               : fixture.ledger.id,
+      financialDescriptionId : fixture.description.id,
+      financialFundId        : fixture.fund.id,
+      financialCategoryId    : fixture.category.id,
+      financialBankAccountId : fixture.bankAccount.id,
+      ...overrides,
+    };
+  }
+
+  beforeEach(async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await resetDatabase();
+    fixture = await seed();
+  });
+
+  afterAll(async () => {
+    await closeDatabase();
+  });
+
+  describe('ledger-scoped foreign keys', () => {
+    it('should store a transaction whose fund, category and bank account belong to its ledger, with the amounts as Decimal', async () => {
+      const created = await sut.create(transaction({ amountCredit: 10.1, amountDebit: 0.05 }));
+
+      expect(created.id).toMatch(/^c[a-z0-9]{20,}$/);
+      expect(created.amountCredit.toFixed(2)).toBe('10.10');
+      expect(created.amountDebit.toFixed(2)).toBe('0.05');
+      expect(created.transactionDate).toEqual(day('2026-03-10'));
+      expect(await sut.findById(created.id)).toEqual(created);
+      expect(await sut.findById(MISSING_ID)).toBeNull();
+    });
+
+    it('should refuse a fund of another ledger with a ConflictError', async () => {
+      await expect(sut.create(transaction({ financialFundId: fixture.otherFund.id }))).rejects.toBeInstanceOf(ConflictError);
+    });
+
+    it('should refuse a category of another ledger with a ConflictError', async () => {
+      await expect(sut.create(transaction({ financialCategoryId: fixture.otherCategory.id }))).rejects.toBeInstanceOf(ConflictError);
+    });
+
+    it('should refuse a bank account of another ledger with a ConflictError', async () => {
+      await expect(sut.create(transaction({ financialBankAccountId: fixture.otherBankAccount.id }))).rejects.toBeInstanceOf(ConflictError);
+    });
+
+    it('should refuse a description or a ledger that does not exist with a ConflictError', async () => {
+      await expect(sut.create(transaction({ financialDescriptionId: MISSING_ID }))).rejects.toBeInstanceOf(ConflictError);
+      await expect(sut.create(transaction({ ledgerId: MISSING_ID }))).rejects.toBeInstanceOf(ConflictError);
+    });
+
+    it('should refuse to move a transaction to another ledger that does not own its fund, category and bank account', async () => {
+      const created = await sut.create(transaction());
+
+      await expect(sut.update(created.id, { ledgerId: fixture.otherLedger.id })).rejects.toBeInstanceOf(ConflictError);
+      expect((await sut.findById(created.id))?.ledgerId).toBe(fixture.ledger.id);
+    });
+
+    it('should keep the fund, the category and the bank account of a transaction (Restrict)', async () => {
+      await sut.create(transaction());
+
+      await expect(prisma.financialFund.delete({ where: { id: fixture.fund.id } })).rejects.toThrow();
+      await expect(prisma.financialCategory.delete({ where: { id: fixture.category.id } })).rejects.toThrow();
+      await expect(prisma.financialBankAccount.delete({ where: { id: fixture.bankAccount.id } })).rejects.toThrow();
+    });
+
+    it('should refuse an additional description longer than the column (VarChar(100))', async () => {
+      await expect(sut.create(transaction({ additionalDescription: 'X'.repeat(101) }))).rejects.toThrow();
+      await expect(sut.create(transaction({ additionalDescription: 'X'.repeat(100) }))).resolves.toBeDefined();
+    });
+  });
+
+  describe('findMany', () => {
+    // Same date and timestamps: only the id tie-breaker keeps the order, and so the pages, stable
+    async function seedFive() {
+      await prisma.financialFundTransaction.createMany({
+        data: ['ft-1', 'ft-2', 'ft-3', 'ft-4', 'ft-5'].map((id) => ({
+          id,
+          transactionDate        : day('2026-03-10'),
+          amountCredit           : 1,
+          ledgerId               : fixture.ledger.id,
+          financialDescriptionId : fixture.description.id,
+          financialFundId        : fixture.fund.id,
+          financialCategoryId    : fixture.category.id,
+          financialBankAccountId : fixture.bankAccount.id,
+        })),
+      });
+    }
+
+    it('should list by date by default with the id as tie-breaker, and count them all', async () => {
+      await seedFive();
+
+      const { items, total } = await sut.findMany();
+
+      expect(total).toBe(5);
+      expect(items.map((item) => item.id)).toEqual(['ft-1', 'ft-2', 'ft-3', 'ft-4', 'ft-5']);
+    });
+
+    it('should paginate without repeating or skipping a record', async () => {
+      await seedFive();
+
+      const pages = await Promise.all([0, 2, 4].map((offset) => sut.findMany({}, { limit: 2, offset })));
+
+      expect(pages.map((page) => page.total)).toEqual([5, 5, 5]);
+      expect(pages.flatMap((page) => page.items.map((item) => item.id))).toEqual(['ft-1', 'ft-2', 'ft-3', 'ft-4', 'ft-5']);
+    });
+
+    it('should filter by the transaction date range (both ends included) and by an exact date, which wins over the range', async () => {
+      await sut.create(transaction({ transactionDate: day('2026-03-01'), additionalDescription: 'FIRST' }));
+      await sut.create(transaction({ transactionDate: day('2026-03-15'), additionalDescription: 'SECOND' }));
+      await sut.create(transaction({ transactionDate: day('2026-03-31'), additionalDescription: 'THIRD' }));
+      const descriptions = async (...args: Parameters<typeof sut.findMany>) =>
+        (await sut.findMany(...args)).items.map((item) => item.additionalDescription);
+
+      expect(await descriptions({}, {}, { from: day('2026-03-01'), to: day('2026-03-15') })).toEqual(['FIRST', 'SECOND']);
+      expect(await descriptions({}, {}, { from: day('2026-03-16') })).toEqual(['THIRD']);
+      expect(await descriptions({}, {}, { to: day('2026-03-14') })).toEqual(['FIRST']);
+      expect(await descriptions({ transactionDate: day('2026-03-31') }, {}, { from: day('2026-03-01'), to: day('2026-03-15') })).toEqual(['THIRD']);
+    });
+
+    it('should filter by ledger, fund, category, bank account, description and amount', async () => {
+      await sut.create(transaction({ additionalDescription: 'FIRST ONE', amountCredit: 5 }));
+      await sut.create(transaction({
+        additionalDescription  : 'OTHER LEDGER',
+        amountCredit           : 0,
+        amountDebit            : 7,
+        ledgerId               : fixture.otherLedger.id,
+        financialDescriptionId : fixture.otherDescription.id,
+        financialFundId        : fixture.otherFund.id,
+        financialCategoryId    : fixture.otherCategory.id,
+        financialBankAccountId : fixture.otherBankAccount.id,
+      }));
+      const descriptions = async (filters: Parameters<typeof sut.findMany>[0]) =>
+        (await sut.findMany(filters)).items.map((item) => item.additionalDescription);
+
+      expect(await descriptions({ ledgerId: fixture.otherLedger.id })).toEqual(['OTHER LEDGER']);
+      expect(await descriptions({ financialFundId: fixture.fund.id })).toEqual(['FIRST ONE']);
+      expect(await descriptions({ financialCategoryId: fixture.otherCategory.id })).toEqual(['OTHER LEDGER']);
+      expect(await descriptions({ financialBankAccountId: fixture.bankAccount.id })).toEqual(['FIRST ONE']);
+      expect(await descriptions({ financialDescriptionId: fixture.otherDescription.id })).toEqual(['OTHER LEDGER']);
+      expect(await descriptions({ amountDebit: 7 as never })).toEqual(['OTHER LEDGER']);
+    });
+
+    it('should never return more than 100 records, whatever the limit', async () => {
+      await prisma.financialFundTransaction.createMany({
+        data: Array.from({ length: 105 }, (_, index) => ({
+          id                     : `bulk-${index}`,
+          transactionDate        : day('2026-03-10'),
+          ledgerId               : fixture.ledger.id,
+          financialDescriptionId : fixture.description.id,
+          financialFundId        : fixture.fund.id,
+          financialCategoryId    : fixture.category.id,
+          financialBankAccountId : fixture.bankAccount.id,
+        })),
+      });
+
+      const { items, total } = await sut.findMany({}, { limit: 1000 });
+
+      expect(items).toHaveLength(100);
+      expect(total).toBe(105);
+    });
+  });
+
+  describe('update and delete', () => {
+    it('should change the given fields and move updatedAt forward, keeping createdAt', async () => {
+      const created = await sut.create(transaction());
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      const updated = await sut.update(created.id, { amountCredit: 0, amountDebit: 20.5, transactionDate: day('2026-04-01') });
+
+      expect(updated.amountCredit.toFixed(2)).toBe('0.00');
+      expect(updated.amountDebit.toFixed(2)).toBe('20.50');
+      expect(updated.transactionDate).toEqual(day('2026-04-01'));
+      expect(updated.createdAt).toEqual(created.createdAt);
+      expect(updated.updatedAt.getTime()).toBeGreaterThan(created.updatedAt.getTime());
+    });
+
+    it('should refuse to change the fund to one of another ledger', async () => {
+      const created = await sut.create(transaction());
+
+      await expect(sut.update(created.id, { financialFundId: fixture.otherFund.id })).rejects.toBeInstanceOf(ConflictError);
+      expect((await sut.findById(created.id))?.financialFundId).toBe(fixture.fund.id);
+    });
+
+    it('should translate a missing record (P2025) into a NotFoundError', async () => {
+      await expect(sut.update(MISSING_ID, { amountCredit: 1 })).rejects.toBeInstanceOf(NotFoundError);
+      await expect(sut.delete(MISSING_ID)).rejects.toBeInstanceOf(NotFoundError);
+    });
+
+    it('should find the ids that exist, check existence and delete one or several', async () => {
+      const first = await sut.create(transaction({ additionalDescription: 'FIRST' }));
+      const second = await sut.create(transaction({ additionalDescription: 'SECOND' }));
+      const third = await sut.create(transaction({ additionalDescription: 'THIRD' }));
+
+      expect((await sut.findExistingIds([first.id, second.id, MISSING_ID])).sort()).toEqual([first.id, second.id].sort());
+      expect(await sut.exists(first.id)).toBe(true);
+      expect(await sut.exists(MISSING_ID)).toBe(false);
+
+      await sut.delete(first.id);
+      await sut.deleteMany([second.id]);
+
+      expect(await sut.exists(first.id)).toBe(false);
+      expect(await sut.exists(second.id)).toBe(false);
+      expect(await sut.exists(third.id)).toBe(true);
+    });
+  });
+});
