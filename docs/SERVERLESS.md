@@ -47,8 +47,8 @@ Before raising `DB_POOL_MAX`, do the arithmetic: the expected peak concurrency �
 ## Concurrency and throttling
 
 - AWS limits the concurrent executions of all functions in an account and region (1,000 by default; it can be raised). One busy API can use the whole quota and starve other functions in the account.
-- **`serverless.yml` sets no throttle on the HTTP API**, so the default quotas of API Gateway are the only ceiling. Throttling is a candidate improvement, not a feature: it would make API Gateway answer `429` before the Lambda runs, with a body that does not come from the application (no OpenAPI entry, no `requestId`).
-- The `429` that the application can return comes from auth-api (`RATE_LIMITED`, relayed with `Retry-After`; see [ARCHITECTURE.md §10](ARCHITECTURE.md#10-authentication-and-security-boundary)).
+- `serverless.yml` sets a throttle on the whole HTTP API (`ThrottlingRateLimit` 50 requests per second, `ThrottlingBurstLimit` 100). Above it, **API Gateway answers `429 Too Many Requests` before the Lambda runs**, so the request costs nothing and does not reach the database. That response is produced by AWS, not by the application, so it is not in the OpenAPI document and has no `requestId`. The numbers are a starting point, not measured: tune them to the real traffic.
+- The limit is global, shared by every route and every caller: one caller can use the whole budget, and the frontend can receive a `429` with a body that is not `{ message, code }`. The other `429` of this API comes from auth-api (`RATE_LIMITED`, relayed with `Retry-After`; see [ARCHITECTURE.md §10](ARCHITECTURE.md#10-authentication-and-security-boundary)).
 
 ## Limits that shape the API
 
@@ -85,7 +85,7 @@ The move is small because the Express app does not know where it runs: `src/loca
 
 - [ ] `DB_POOL_MAX` and the expected concurrency checked against the database's `max_connections`.
 - [ ] Reserved concurrency set, or a pooler in front of the database.
-- [ ] A throttle on the HTTP API, if the traffic needs one.
+- [ ] The two throttle numbers in `serverless.yml` tuned to the traffic.
 - [ ] Alarms on `5xx`, throttles, duration, `auth_api_failed` and database connections.
 - [ ] `prd` environment protected with required reviewers ([ARCHITECTURE.md, Deployment](ARCHITECTURE.md#deployment)).
 - [ ] A plan to rotate the keys ([ARCHITECTURE.md §10](ARCHITECTURE.md#limits-of-the-keys-and-how-to-rotate-them)).

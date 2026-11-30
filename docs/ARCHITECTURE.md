@@ -532,7 +532,7 @@ The user is authenticated by the authentication API (auth-api), which manager-ap
 - **One key for every caller.** Changing it affects all callers at once.
 - **It must stay secret.** Anything that runs in a browser or a mobile app can be read by its user, so a front end must not hold `API_KEY`; the calls go through a backend.
 - **No browser support.** The app sets no CORS headers and no security headers (such as those of `helmet`), because it is called server to server.
-- **No rate limit in the app or in the gateway** ([SERVERLESS.md](SERVERLESS.md#concurrency-and-throttling)).
+- **No rate limit per caller.** The throttle of the gateway is global ([SERVERLESS.md](SERVERLESS.md#concurrency-and-throttling)); one caller can use the whole budget.
 - **A leaked key removes the first of the two checks.** Until it is rotated, the Bearer token is the only protection of the routes behind it, and the session routes (`/auth/*`) have none other.
 - **No expiry and no automatic rotation.**
 
