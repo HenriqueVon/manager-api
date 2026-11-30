@@ -48,8 +48,8 @@ A `Ledger` is the parent record for bank accounts, funds, categories, entries an
 ### Deployment
 
 - [`serverless.yml`](../serverless.yml) deploys a **single Lambda function** (`api`, Node 24, `sa-east-1`) bundled with esbuild. It receives every request through HTTP API routes `/` and `/{proxy+}`.
-- [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) runs a `validate` job (`npm ci`, `prisma generate`, lint, `tsc --noEmit`, tests) on pushes to `develop`/`main`, on pull requests targeting them and on manual dispatch. On pushes it then deploys `develop` → `dev` stage and `main` → `prod` stage. The deploy jobs are guarded by `github.ref`, so pull requests only run `validate`.
-- Each stage has a `migrate-<stage>` job (`migrate-dev`, `migrate-prod`) that runs `npm run prisma:migrate:prod` (`prisma migrate deploy`) with the environment's `DATABASE_URL` secret. `deploy-<stage>` has `needs: [validate, migrate-<stage>]`, so migrations are applied before `serverless deploy` and the deploy does not run if a migration fails. Each migrate job uses the same GitHub environment as its deploy job (`prd` requires reviewers) and a `concurrency` group per stage.
+- [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) runs a `validate` job (`npm ci`, `prisma generate`, lint, `tsc --noEmit`, tests) on pushes to `develop`/`main`, on pull requests targeting them and on manual dispatch. It also runs an `integration` job: the integration specs against a throwaway PostgreSQL service container, after applying every committed migration to it and checking that the result matches `schema.prisma` ([Section 12](#12-testing-architecture)). On pushes it then deploys `develop` → `dev` stage and `main` → `prod` stage. The migrate and deploy jobs are guarded by `github.ref`, so pull requests only run `validate` and `integration`.
+- Each stage has a `migrate-<stage>` job (`migrate-dev`, `migrate-prod`) that runs `npm run prisma:migrate:prod` (`prisma migrate deploy`) with the environment's `DATABASE_URL` secret. `migrate-<stage>` has `needs: [validate, integration]` and `deploy-<stage>` has `needs: [validate, migrate-<stage>]`, so migrations are applied before `serverless deploy` and the deploy does not run if a migration fails. Each migrate job uses the same GitHub environment as its deploy job (`prd` requires reviewers) and a `concurrency` group per stage.
 
 ### General organization
 
@@ -566,6 +566,7 @@ The user is authenticated by the authentication API (auth-api), which manager-ap
 Configuration:
 - Vitest ([`vitest.config.ts`](../vitest.config.ts)) with `globals: true`, `environment: 'node'`, `clearMocks: true`.
 - Setup files: `config/zod-openapi.ts` and `test/setup.ts` (`reflect-metadata` and test values for the required environment variables).
+- `*.integration.spec.ts` files are excluded from this config; they run with [`vitest.integration.config.ts`](../vitest.integration.config.ts) (see [Integration tests](#integration-tests-2-files)).
 - Vitest aliases are defined for `@modules`, `@services`, `@shared`, `@config` and `@docs`.
 
 There are 52 spec files: 48 co-located in each module's `__tests__/` folder, one for `prismaCall` and three for the OpenAPI documentation.
@@ -601,6 +602,20 @@ There are 52 spec files: 48 co-located in each module's `__tests__/` folder, one
 | [`request-container.middleware.spec.ts`](../src/shared/http/middlewares/__tests__/request-container.middleware.spec.ts) | The child container, and the request id reachable from the context after the body parser and awaits. |
 | [`app.logging.spec.ts`](../src/__tests__/app.logging.spec.ts) | The `x-request-id` header on every kind of response, the same id on the access and error lines, and no API key, header value or query string in the logs. |
 
+### Integration tests (2 files)
+
+`npm run test:integration` runs the `*.integration.spec.ts` files with [`vitest.integration.config.ts`](../vitest.integration.config.ts), against the real PostgreSQL of `TEST_DATABASE_URL`. The CI job `integration` provides one in a service container; the repository has no local database setup.
+
+- [`src/test/integration/`](../src/test/integration): `test-database.ts` refuses a database whose name does not end with `_test`, because the tests delete every row; `setup.ts` points `DATABASE_URL` at it before `env.ts` loads; `global-setup.ts` runs `prisma migrate deploy` once and then `prisma migrate diff --exit-code` against `schema.prisma`, so a schema change without its migration fails before any test; `database.ts` has `resetDatabase()` (`TRUNCATE` of every table except `_prisma_migrations`), which each spec calls in `beforeEach`.
+- The spec files share one database and run one at a time (`fileParallelism: false`).
+
+| Spec | What it checks |
+|---|---|
+| [`ledger.repository.integration.spec.ts`](../src/modules/ledger/__tests__/ledger.repository.integration.spec.ts) | `prismaCall` against real Prisma errors: unique name → `ConflictError` with the `unique_constraint_violation` log (model and fields, never the values), P2025 → `NotFoundError`, delete of a ledger in use (`Restrict`) → `ConflictError`. Also the column limit, order with the id tie-breaker, pagination, search, `findIdsInUse` and `deleteMany`. |
+| [`financial-entry.repository.integration.spec.ts`](../src/modules/financial/financial-entry/__tests__/financial-entry.repository.integration.spec.ts) | The ledger-scoped composite foreign keys (a fund or category of another ledger is refused), `createMany` storing all or nothing, `Decimal` sums of `summarize`, `summarizeByMonth`, `summarizeByCategory` and `summarizeAging` (band limits included), `payMany` changing nothing when an id is missing or paid, the due date range, the search and the pagination. |
+
+The other repositories have no integration spec yet.
+
 ### OpenAPI tests (3 files)
 
 Located in [`src/docs/openapi/__tests__/`](../src/docs/openapi/__tests__). Required environment variables are set by [`src/test/setup.ts`](../src/test/setup.ts), which Vitest runs before every spec.
@@ -619,10 +634,10 @@ The contract spec keeps an explicit table of modules (model, repository token, p
 - The order of the whole global middleware chain is covered only in parts: request id and access log by `app.logging.spec.ts`; API key, session routes and authentication by `app.auth.spec.ts`; API key and error handler by `openapi-errors.spec.ts`.
 - The external authentication API itself: `AuthService` is tested with a mocked `fetch`, never against a real auth-api.
 - DI container registrations (`shared/container/index.ts`).
-- Repository implementations, Prisma, the database and migrations.
+- Repository implementations other than `LedgerRepository` and `FinancialEntryRepository` (the migrations are checked by the `integration` job).
 - End-to-end requests through the full middleware chain (only the authentication order is covered, by `app.auth.spec.ts`).
 
-No coverage tool is configured in `package.json`. CI runs `npm run test` in the `validate` job.
+No coverage tool is configured in `package.json`. CI runs `npm run test:run` in the `validate` job and `npm run test:integration` in the `integration` job.
 
 ---
 
@@ -780,4 +795,4 @@ The structural steps the existing pattern currently requires. Use an existing mo
 - [ ] Add the module to the `modules` table in [`openapi-contract.spec.ts`](../src/docs/openapi/__tests__/openapi-contract.spec.ts). The other OpenAPI specs pick up new routes and Prisma models automatically.
 
 **Verification** (as run in CI)
-- [ ] `npm run lint`, `npm run check:ts`, `npm run test`.
+- [ ] `npm run lint`, `npm run check:ts`, `npm run test:run`.

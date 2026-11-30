@@ -122,6 +122,7 @@ All commands below exist in [`package.json`](../package.json).
 | Lint and auto-fix | `npm run lint:fix` | To apply fixable lint rules (formatting, alignment). |
 | Type check | `npm run check:ts` | Before committing; CI runs it. |
 | Tests (default) | `npm run test` | Runs `vitest`: watch mode in an interactive terminal, single run in CI. |
+| Integration tests | `npm run test:integration` | The `*.integration.spec.ts` files against the PostgreSQL of `TEST_DATABASE_URL` (name ending with `_test`). The CI job `integration` runs them; see [Section 14](#integration-tests). |
 | Tests (single run) | `npm run test:run` | Full suite once, e.g. before pushing. |
 | Tests (watch) | `npm run test:watch` | While writing tests. |
 | Run specific tests | `npm run test:run -- <path-or-pattern>` | Vitest accepts file filters, e.g. `npm run test:run -- src/modules/ledger`. Use `-t "<test name>"` to filter by name. |
@@ -703,7 +704,7 @@ The local server ([`src/local.ts`](../src/local.ts)) wraps `app` in an outer Exp
 
 ## 14. Testing
 
-Tests use Vitest with Supertest, `globals: true`, `clearMocks: true`. Setup files are [`src/config/zod-openapi.ts`](../src/config/zod-openapi.ts) and [`src/test/setup.ts`](../src/test/setup.ts). Spec files live in `__tests__/` folders: 39 use case specs and 9 route specs inside the modules, one `prismaCall` spec in `src/shared/database/prisma/__tests__/` and three OpenAPI specs in `src/docs/openapi/__tests__/`.
+Tests use Vitest with Supertest, `globals: true`, `clearMocks: true`. Setup files are [`src/config/zod-openapi.ts`](../src/config/zod-openapi.ts) and [`src/test/setup.ts`](../src/test/setup.ts). Spec files live in `__tests__/` folders: 39 use case specs and 9 route specs inside the modules, one `prismaCall` spec in `src/shared/database/prisma/__tests__/` and three OpenAPI specs in `src/docs/openapi/__tests__/`. Integration specs (`*.integration.spec.ts`) are excluded from `npm run test:run`; see [Integration tests](#integration-tests).
 
 ### Use case tests
 
@@ -746,6 +747,17 @@ Reference: [financial-fund-transaction.routes.spec.ts](../src/modules/financial/
 
 [`prisma-call.spec.ts`](../src/shared/database/prisma/__tests__/prisma-call.spec.ts) builds `Prisma.PrismaClientKnownRequestError` instances and checks the P2002 → `ConflictError`, P2003 → `ConflictError` and P2025 → `NotFoundError` translations, and that other errors are rethrown unchanged.
 
+### Integration tests
+
+Location: `__tests__/<m>.repository.integration.spec.ts`. Reference: [`financial-entry.repository.integration.spec.ts`](../src/modules/financial/financial-entry/__tests__/financial-entry.repository.integration.spec.ts).
+
+- They run the real repository against PostgreSQL with `npm run test:integration` ([`vitest.integration.config.ts`](../vitest.integration.config.ts)), never in `npm run test:run`.
+- `TEST_DATABASE_URL` must name a database ending with `_test`; the run stops before any test otherwise. The CI job `integration` sets it to a PostgreSQL service container. The repository has no local database setup: to run them locally, point it at an empty PostgreSQL of your own.
+- Before the specs, the global setup applies the committed migrations and checks them against `schema.prisma` (the check the CI used to run in a separate `migrations-check` job).
+- Each spec calls `resetDatabase()` in `beforeEach`, which empties every table, and `closeDatabase()` in `afterAll`. Create the data a test needs inside the spec; there are no shared fixtures.
+- Spy on `console.warn` (and `console.info` for specs that go through `app`): `prismaCall` logs a unique violation.
+- Prisma also prints the errors it raises (`prisma:error`) to stdout; that output is expected in the tests that check a refused write.
+
 ### OpenAPI tests
 
 Location: [`src/docs/openapi/__tests__/`](../src/docs/openapi/__tests__). The variables required by `config/env.ts` are set by [`src/test/setup.ts`](../src/test/setup.ts), which Vitest runs before every spec.
@@ -764,7 +776,7 @@ Location: [`src/docs/openapi/__tests__/`](../src/docs/openapi/__tests__). The va
 ### Layers without tests
 
 - `controllerAdapter` error paths, and controllers beyond the success paths run by the OpenAPI contract spec.
-- Repositories, Prisma, database and migrations.
+- Repositories other than `LedgerRepository` and `FinancialEntryRepository` (they have integration specs).
 - Global middlewares: request container and auth (API key and error handler are run by `openapi-errors.spec.ts`).
 - `AuthService` and the external auth API.
 - DI container registration.
@@ -792,7 +804,7 @@ A workflow using only the tools in this repository:
 9. **Schema changes:** if `schema.prisma` changed, include the generated migration (see [Section 16](#16-adding-a-new-database-field)).
 10. **Learnings:** ask what you discovered that the next person would trip on (a gotcha, a missing rule, code not to copy, a choice made on the way). Record verified, non-obvious facts in the right document, in the same pull request: pitfalls in [Section 19](#19-common-pitfalls), rules in [CONVENTIONS.md](CONVENTIONS.md), business rules in [DOMAIN.md](DOMAIN.md). See [CLAUDE.md §9](../CLAUDE.md#capturing-learnings).
 
-Pull requests to `develop` or `main` run the `validate` job (lint, type check, tests) and the `migrations-check` job without deploying. Pushing to `develop` triggers a deploy to the `dev` stage; pushing to `main` deploys to `prod`. Both run only after `validate` and `migrations-check` succeed (the migration job needs both; the deploy needs the migration).
+Pull requests to `develop` or `main` run the `validate` job (lint, type check, unit tests) and the `integration` job (migrations and integration specs against a throwaway PostgreSQL) without deploying. Pushing to `develop` triggers a deploy to the `dev` stage; pushing to `main` deploys to `prod`. Both run only after `validate` and `integration` succeed (the migration job needs both; the deploy needs the migration).
 
 ---
 
@@ -828,7 +840,7 @@ Pull requests to `develop` or `main` run the `validate` job (lint, type check, t
 8. **OpenAPI:** update the entity example and input example in `<m>.openapi.ts`. `openapi-contract.spec.ts` fails if the entity example does not match what the API returns.
 9. **Tests:** add route validation cases for the new field and adjust use case specs if logic changed.
 
-Before any migration reaches `dev` or `prd`, the `migrations-check` job of [`deploy.yml`](../.github/workflows/deploy.yml) applies every committed migration to an empty throwaway PostgreSQL (a service container, no secrets) and runs `prisma migrate diff --from-config-datasource --to-schema ... --exit-code` against `schema.prisma`. A `schema.prisma` change without its migration, or a migration that does not produce the schema, fails the job. Both migrate jobs have `needs: [validate, migrations-check]`.
+Before any migration reaches `dev` or `prd`, the `integration` job of [`deploy.yml`](../.github/workflows/deploy.yml) applies every committed migration to an empty throwaway PostgreSQL (a service container, no secrets) and runs `prisma migrate diff --from-config-datasource --to-schema ... --exit-code` against `schema.prisma`, in the global setup of the integration tests ([Section 14](#integration-tests)). A `schema.prisma` change without its migration, or a migration that does not produce the schema, fails the job. Both migrate jobs have `needs: [validate, integration]`.
 
 Migrations reach deployed environments through the `migrate-dev` and `migrate-prod` jobs in [`deploy.yml`](../.github/workflows/deploy.yml), which run before `serverless deploy`. For a short time the previous code runs against the new schema, so a migration must stay compatible with the previous code: add before removing, and do not rename or drop a column in the same change that stops using it. If a migration fails, the deploy does not run, and the failed migration is recorded in `_prisma_migrations`, which blocks every later run (`P3009`). Prisma does not undo the statements that ran before the error, so the database may be left partially migrated, and a plain re-run then fails on objects that already exist (`42P07`). To recover:
 
@@ -870,7 +882,7 @@ When adding a required variable, check all four places.
 - [ ] Route spec and use case specs added or updated.
 - [ ] `npm run lint` passes.
 - [ ] `npm run check:ts` passes.
-- [ ] `npm run test:run` passes.
+- [ ] `npm run test:run` passes, and `npm run test:integration` in the CI (or locally against a `_test` database) when a repository, the schema or a migration changed.
 - [ ] Diff reviewed; no debug output left (`console.log` triggers an ESLint warning).
 - [ ] No known exception (Sections [6](#6-schemas-and-validation), [8](#8-use-cases), [19](#19-common-pitfalls)) copied into new code.
 - [ ] Learnings from the task recorded in the right document, or none found ([Section 15](#15-development-workflow), step 10).
@@ -906,6 +918,7 @@ When adding a required variable, check all four places.
 18. **A lockfile that works on your machine but fails `npm ci` on the CI.** The CI runs on Linux. A lockfile generated on Windows or macOS can leave out optional dependencies of other platforms, and `npm ci` then stops with `Missing: <package> from lock file`. After you change a dependency, regenerate the lockfile on Linux with the Node of the CI and check `npm ci` there before the push. Run the check on a copy of the project, so the container never touches your `node_modules`: `docker run --rm -v "${PWD}:/src:ro" node:24-slim sh -c "mkdir /w && cp /src/package.json /src/package-lock.json /w && cd /w && npm ci --ignore-scripts"` (PowerShell; use `$(pwd)` in a POSIX shell). To regenerate the lockfile itself, run `npm install --package-lock-only` in the same kind of container. Dependabot pull requests do not have this problem: they run on Linux ([dependabot.yml](../.github/dependabot.yml) groups minor and patch updates weekly and GitHub Actions monthly, and ignores the major versions of `express`, `@types/express` and `serverless`, which are explicit decisions).
 19. **Logging with `console`, or logging request data.** Use `logger`, which writes one JSON line and adds the request id, and never log a header, a body, a query string, a key or a connection string ([CONVENTIONS.md §16](CONVENTIONS.md#16-formatting-and-static-analysis)). In a spec that goes through `app`, spy on `console.info` too: the access log writes a line for every request.
 20. **Losing the request id in a new place.** The request context starts in `requestContainerMiddleware`, after the body parser, because the parser continues from a stream event that would drop a context started earlier. Code that runs before it, or in an event listener such as `res.on('finish')`, gets no id from the context and must pass `requestId` explicitly, as `accessLogMiddleware` and `errorHandler` do.
+21. **A Prisma or `@prisma/adapter-pg` update that changes the error shape.** `prismaCall` reads the columns of a unique violation from `meta.driverAdapterError.cause.constraint.fields` (or `meta.target`). With `@prisma/adapter-pg` 7.3, the version locked here, the real error has `fields`; with 7.10 (the version of the API template) it has `{ index: '<constraint name>' }` instead, and the log would lose the columns. The mocked `prisma-call.spec.ts` cannot notice; `ledger.repository.integration.spec.ts` fails, so run the integration job before merging a Prisma update.
 
 ---
 
