@@ -882,7 +882,7 @@ When adding a required variable, check all four places.
 - [ ] `npm run lint` passes.
 - [ ] `npm run check:ts` passes.
 - [ ] `npm run test:run` passes, and `npm run test:integration` in the CI (or locally against a `_test` database) when a repository, the schema or a migration changed.
-- [ ] When `package.json` or `package-lock.json` changed: `npm run audit:prod` run and the new findings reported (it does not block; see [Section 19](#19-common-pitfalls), item 18).
+- [ ] `npm run audit:prod` run, and the differences from the three known findings reported (it does not block; see [Section 19](#19-common-pitfalls), item 18).
 - [ ] Diff reviewed; no debug output left (`console.log` triggers an ESLint warning).
 - [ ] No known exception (Sections [6](#6-schemas-and-validation), [8](#8-use-cases), [19](#19-common-pitfalls)) copied into new code.
 - [ ] Learnings from the task recorded in the right document, or none found ([Section 15](#15-development-workflow), step 10).

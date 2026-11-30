@@ -82,7 +82,7 @@ Before reporting a change as done, run and report each step:
 4. Full suite: `npm run test:run`, when the change is not trivially isolated.
 5. `git diff` / `git status`: only intended files changed; no stray files.
 6. No debug code (`console.log`, commented code); no known exception copied.
-7. Only when `package.json` or `package-lock.json` changed: `npm run audit:prod`. Report the findings that are new; do not block on them. Three findings in the Prisma CLI chain (`effect` → `@prisma/config` → `prisma`) are known: their only fix downgrades `prisma`, and they are not in the Lambda bundle.
+7. `npm run audit:prod`, at the end of every task (new advisories appear without any change here). Compare the output with the known findings and report the differences; do not block on them. When `package.json` or `package-lock.json` changed, say so in the report. Three known findings in the Prisma CLI chain (`effect` → `@prisma/config` → `prisma`): their only fix downgrades `prisma`, and they are not in the Lambda bundle.
 
 Use only the scripts in `package.json`. `npm run test` starts watch mode; use `test:run`. Never run the `deploy:*`, `remove:*` or `logs:*` scripts. "It compiles" is not done.
 
