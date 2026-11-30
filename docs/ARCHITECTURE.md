@@ -707,7 +707,7 @@ These are followed by most applicable modules but have at least one exception.
 | Unique lookup by dedicated finder (`findByName` / `findByDescription`) | 5 modules with single-column uniqueness | Composite keys (fund, category) use `findMany(..., { limit: 1 })` |
 | Update schemas use `.strict()` | 8/9 | `updateLedgerSchema` |
 | Controllers import use cases via `./usecases` | 8/9 | `ledger.controller.ts` imports `./usecases/index` |
-| Every use case file has a unit test | 7/9 CRUD modules | `financial-currency` (3 specs for 6 use cases), `financial-entry` (11 for 14) |
+| Every use case file has a unit test | 7/9 CRUD modules | `financial-currency` (3 specs for 6 use cases), `financial-entry` (11 for 13) |
 | Spec files import `reflect-metadata` explicitly (redundant with setup) | 38/60 use case specs | 22 specs |
 
 Patterns that appear in **only one or two modules**, and are therefore not conventions:
