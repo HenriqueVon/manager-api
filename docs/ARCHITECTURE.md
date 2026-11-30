@@ -593,9 +593,9 @@ Configuration:
 - `*.integration.spec.ts` files are excluded from this config; they run with [`vitest.integration.config.ts`](../vitest.integration.config.ts) (see [Integration tests](#integration-tests-9-files)).
 - Vitest aliases are defined for `@modules`, `@services`, `@shared`, `@config` and `@docs`.
 
-There are 52 spec files: 48 co-located in each module's `__tests__/` folder, one for `prismaCall` and three for the OpenAPI documentation.
+There are 94 unit spec files, which `npm run test:run` runs, and 9 integration specs (below): 60 use case specs and 20 route specs co-located in each module's `__tests__/` folder, and 14 more for `env.ts`, `AuthService`, `prismaCall`, the logging and the global middlewares, the app, and the OpenAPI documentation.
 
-### Use case unit tests (39 files)
+### Use case unit tests (60 files)
 
 - Each test builds a hand-written repository mock and instantiates the use case directly with `new`, without the DI container:
   ```ts
@@ -603,9 +603,9 @@ There are 52 spec files: 48 co-located in each module's `__tests__/` folder, one
   sut = new CreateLedgerUseCase(repo);
   ```
 - They assert repository call arguments, returned values and thrown errors. Errors are asserted either by class or by message, depending on the file.
-- Seven modules test all five use cases. `ledger` and `financial-currency` test only create and update.
+- Seven modules have the six specs of a CRUD module (create, get by id, list, update, delete and bulk delete). `financial-entry` has 11 specs, `auth` 4 and `financial-currency` 3.
 
-### Route validation tests (9 files)
+### Route validation tests (20 files)
 
 - Each `<module>.routes.spec.ts` mounts the module router on a fresh `express()` app.
 - It replaces `controllerAdapter` with `vi.mock('@shared/http/controller.adapter', ...)`, which returns a stub that records the request and responds 200.
@@ -707,8 +707,8 @@ These are followed by most applicable modules but have at least one exception.
 | Unique lookup by dedicated finder (`findByName` / `findByDescription`) | 5 modules with single-column uniqueness | Composite keys (fund, category) use `findMany(..., { limit: 1 })` |
 | Update schemas use `.strict()` | 8/9 | `updateLedgerSchema` |
 | Controllers import use cases via `./usecases` | 8/9 | `ledger.controller.ts` imports `./usecases/index` |
-| All five use cases have unit tests | 7/9 modules | `ledger`, `financial-currency` |
-| Spec files import `reflect-metadata` explicitly (redundant with setup) | 27/39 use case specs | 12 specs |
+| Every use case file has a unit test | 7/9 CRUD modules | `financial-currency` (3 specs for 6 use cases), `financial-entry` (11 for 14) |
+| Spec files import `reflect-metadata` explicitly (redundant with setup) | 38/60 use case specs | 22 specs |
 
 Patterns that appear in **only one or two modules**, and are therefore not conventions:
 - A business rule beyond uniqueness: only the fund-transaction create/update use cases (credit XOR debit).
