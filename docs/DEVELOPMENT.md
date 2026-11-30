@@ -776,7 +776,6 @@ Location: [`src/docs/openapi/__tests__/`](../src/docs/openapi/__tests__). The va
 ### Layers without tests
 
 - `controllerAdapter` error paths, and controllers beyond the success paths run by the OpenAPI contract spec.
-- Repositories other than `LedgerRepository` and `FinancialEntryRepository` (they have integration specs).
 - Global middlewares: request container and auth (API key and error handler are run by `openapi-errors.spec.ts`).
 - `AuthService` and the external auth API.
 - DI container registration.
