@@ -24,6 +24,7 @@ provider:
   environment:
     NODE_ENV: ${env:NODE_ENV}
     DATABASE_URL: ${env:DATABASE_URL}
+    DB_POOL_MAX: ${env:DB_POOL_MAX, "2"}
     API_KEY: ${env:API_KEY}
     AUTH_API_URL: ${env:AUTH_API_URL}
     AUTH_API_KEY: ${env:AUTH_API_KEY}
@@ -40,6 +41,19 @@ functions:
       - httpApi:
           path: /{proxy+}
           method: ANY
+
+# Ceiling of the whole HTTP API, shared by every route and every caller: above it, API Gateway answers 429
+# before the Lambda runs, which protects the database from a burst. Tune both numbers to the traffic
+# (requests per second, and requests accepted at once).
+resources:
+  extensions:
+    HttpApiStage:
+      Properties:
+        # Replaces the generated object, so the generated DetailedMetricsEnabled is repeated here
+        DefaultRouteSettings:
+          DetailedMetricsEnabled: false
+          ThrottlingRateLimit: 50
+          ThrottlingBurstLimit: 100
 
 plugins:
   - serverless-esbuild

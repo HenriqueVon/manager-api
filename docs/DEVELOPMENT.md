@@ -16,7 +16,7 @@ Conventions here are labeled by how strictly the current code follows them:
 
 | Requirement | Evidence |
 |---|---|
-| **Node.js 24** | CI uses `node-version: 24` ([deploy.yml](../.github/workflows/deploy.yml)); Lambda runtime is `nodejs24.x` ([serverless.yml](../serverless.yml)). `package.json` has no `engines` field and there is no `.nvmrc`. |
+| **Node.js 24** | CI uses `node-version: 24` ([deploy.yml](../.github/workflows/deploy.yml)); Lambda runtime is `nodejs24.x` ([serverless.yml](../serverless.yml)). `package.json` requires `node >=24` (`engines`) and [`.nvmrc`](../.nvmrc) pins 24 for `nvm use`. |
 | **npm** | `package-lock.json` is committed and CI installs with `npm ci`. |
 | **PostgreSQL** | Prisma datasource provider is `postgresql`. The repository does **not** provide a local database (no Docker/Compose files). You must supply a PostgreSQL instance yourself. |
 | **A reachable authentication API** | Every API request except the `/auth` session routes (including `/health`) is validated with `POST ${AUTH_API_URL}/auth/validate`, as a Client of that API. There is no local bypass in the code. |
@@ -35,18 +35,19 @@ Create a `.env` file based on [`.env.example`](../.env.example). `.env` is git-i
 
 | Variable | Read by | Required? | Notes |
 |---|---|---|---|
-| `NODE_ENV` | [`config/env.ts`](../src/config/env.ts), [`prisma.client.ts`](../src/services/database/prisma/prisma.client.ts) | optional (default `development`) | `development` enables Prisma query logging. `production` disables `/docs`. |
+| `NODE_ENV` | [`config/env.ts`](../src/config/env.ts), [`prisma.client.ts`](../src/services/database/prisma/prisma.client.ts) | optional (default `development`) | Only `development`, `test` or `production`. `development` enables Prisma query logging. `production` disables `/docs`. |
 | `PORT` | `config/env.ts` | optional (default `3000`) | Used by `npm run dev`. `.env.example` sets `4000`. |
 | `DATABASE_URL` | `config/env.ts`, `prisma.client.ts`, [`prisma.config.ts`](../prisma.config.ts) | **required** | App startup fails without it. |
+| `DB_POOL_MAX` | `config/env.ts`, `prisma.client.ts` | optional (default `2`) | Connections the database pool of **one** process may open, from 1 to 20. In Lambda every container has its own pool, so the database sees `containers running at once × DB_POOL_MAX`; do that arithmetic against the database's `max_connections` before raising it. The `pg` default would be 10. |
 | `SHADOW_DATABASE_URL` | `prisma.config.ts` | used by Prisma CLI | Needed by `prisma migrate dev`. Not read by the app. |
 | `API_KEY` | `config/env.ts` | **required** | Clients must send it as `x-api-key`. |
-| `AUTH_API_URL` | `config/env.ts` | **required** | Base URL of the authentication API, including `/v1/api`. |
+| `AUTH_API_URL` | `config/env.ts` | **required** | Base URL of the authentication API, including `/v1/api`. Must be an http or https URL. |
 | `AUTH_API_KEY` | `config/env.ts` | **required** | API key of the Client of this API in the authentication API. Not the same as `API_KEY`. |
 | `AUTH_CLIENT_SECRET` | `config/env.ts` | optional | Client secret, only if the Client is confidential. Sent on the code exchange. |
-| `AUTH_API_TIMEOUT_MS` | `config/env.ts` | optional (5000) | Timeout of every call to the authentication API. |
-| `DOCS_ENABLED` | `config/env.ts` | optional (default `'false'`) | Set to `true` to serve Swagger UI at `/docs` (only when `NODE_ENV !== 'production'`). |
+| `AUTH_API_TIMEOUT_MS` | `config/env.ts` | optional (5000) | Timeout in milliseconds of every call to the authentication API. A positive integer. |
+| `DOCS_ENABLED` | `config/env.ts` | optional (default `false`) | Only `true` or `false`. Set to `true` to serve Swagger UI at `/docs` (only when `NODE_ENV !== 'production'`). |
 
-`config/env.ts` imports `dotenv/config`, so `.env` in the working directory is loaded automatically. `prisma.config.ts` also imports `dotenv/config`.
+`config/env.ts` imports `dotenv/config`, so `.env` in the working directory is loaded automatically. It validates every variable when the module loads: a missing or invalid value stops the start with one `Invalid environment variables:` error that lists every problem (never the values). An empty value, such as `PORT=`, counts as not set and takes the default. `prisma.config.ts` also imports `dotenv/config`.
 
 ### Prisma and the database
 
@@ -103,7 +104,7 @@ All endpoints are under `/v1/api/...`. Requests need:
 
 ### Serverless / AWS configuration relevant to development
 
-- [`serverless.yml`](../serverless.yml) uses `useDotenv: true` and maps `NODE_ENV`, `DATABASE_URL`, `API_KEY`, `AUTH_API_URL`, `AUTH_API_KEY`, `AUTH_CLIENT_SECRET` and `AUTH_API_TIMEOUT_MS` from your environment into `provider.environment`. `DOCS_ENABLED` is **not** listed there (see [Section 17](#17-adding-a-new-environment-variable)).
+- [`serverless.yml`](../serverless.yml) uses `useDotenv: true` and maps `NODE_ENV`, `DATABASE_URL`, `DB_POOL_MAX`, `API_KEY`, `AUTH_API_URL`, `AUTH_API_KEY`, `AUTH_CLIENT_SECRET` and `AUTH_API_TIMEOUT_MS` from your environment into `provider.environment`. `DOCS_ENABLED` is **not** listed there (see [Section 17](#17-adding-a-new-environment-variable)).
 - Code is bundled with `serverless-esbuild` (no separate build step).
 
 ---
@@ -121,6 +122,7 @@ All commands below exist in [`package.json`](../package.json).
 | Lint and auto-fix | `npm run lint:fix` | To apply fixable lint rules (formatting, alignment). |
 | Type check | `npm run check:ts` | Before committing; CI runs it. |
 | Tests (default) | `npm run test` | Runs `vitest`: watch mode in an interactive terminal, single run in CI. |
+| Integration tests | `npm run test:integration` | The `*.integration.spec.ts` files against the PostgreSQL of `TEST_DATABASE_URL` (name ending with `_test`). The CI job `integration` runs them; see [Section 14](#integration-tests). |
 | Tests (single run) | `npm run test:run` | Full suite once, e.g. before pushing. |
 | Tests (watch) | `npm run test:watch` | While writing tests. |
 | Run specific tests | `npm run test:run -- <path-or-pattern>` | Vitest accepts file filters, e.g. `npm run test:run -- src/modules/ledger`. Use `-t "<test name>"` to filter by name. |
@@ -570,7 +572,7 @@ The flow is **repository token → repository implementation**, registered as a 
 
 ### Child container per request
 
-1. [`requestContainerMiddleware`](../src/shared/http/middlewares/request-container.middleware.ts) sets `req.container = container.createChildContainer()`.
+1. [`requestContainerMiddleware`](../src/shared/http/middlewares/request-container.middleware.ts) sets `req.container = container.createChildContainer()` and starts the request context that carries the request id.
 2. [`controllerAdapter`](../src/shared/http/controller.adapter.ts) resolves the controller from `req.container`.
 
 ### Current scope limitations
@@ -598,7 +600,7 @@ shared/schemas/error-response.schema.ts  error bodies produced by the runtime
   → docs/openapi/openapi.routes.ts        GET /docs/openapi.json + Swagger UI at /docs (document built on first request)
 ```
 
-- The router is imported and mounted only by [`src/local.ts`](../src/local.ts), and only when `NODE_ENV !== 'production'` and `DOCS_ENABLED === 'true'`. `app.ts` does not reference it, so the documentation code is not in the Lambda bundle. The document is generated on the first request to `/docs` and then reused.
+- The router is imported and mounted only by [`src/local.ts`](../src/local.ts), and only when `NODE_ENV !== 'production'` and `DOCS_ENABLED=true`. `app.ts` does not reference it, so the documentation code is not in the Lambda bundle. The document is generated on the first request to `/docs` and then reused.
 - To view the docs locally, set `DOCS_ENABLED=true` and open `http://localhost:<PORT>/docs`. `/docs` does not require the API key or a token.
 - Security is a single requirement: **both** `x-api-key` and the bearer token.
 
@@ -640,13 +642,13 @@ Current runtime behavior:
 | Situation | Who handles it | Status | Response body |
 |---|---|---|---|
 | Invalid params/query/body | `validateRequest` (responds directly, does **not** reach `errorHandler`) | 400 | `{ message: 'Invalid params' \| 'Invalid query' \| 'Invalid body', errors, issues: [{ path, message, code }] }` |
-| `AppError` subclasses | [`errorHandler`](../src/shared/http/middlewares/error-handlers.middleware.ts) (logs with `console.warn`) | `err.statusCode` | `{ message, code }` |
+| `AppError` subclasses | [`errorHandler`](../src/shared/http/middlewares/error-handlers.middleware.ts) (logs `app_error`) | `err.statusCode` | `{ message, code }` |
 | `ConflictError` (use case duplicate check, or Prisma `P2002`/`P2003` via `prismaCall`) | `errorHandler` | 409 | `{ message, code: 'CONFLICT' }` |
 | `NotFoundError` (get-by-id use cases, or Prisma `P2025` via `prismaCall` on update/delete of a missing record) | `errorHandler` | 404 | `{ message: 'Resource not found', code: 'NOT_FOUND' }` |
 | `BadRequestError` (fund-transaction rule) | `errorHandler` | 400 | `{ message, code: 'BAD_REQUEST' }` |
 | Missing `x-api-key` / missing or invalid `Authorization` / token rejected by auth API | `errorHandler` | 401 | `{ message, code: 'UNAUTHORIZED' }` |
 | Wrong `x-api-key` | `errorHandler` | 403 | `{ message: 'Invalid API key', code: 'FORBIDDEN' }` |
-| Prisma errors other than `P2002`/`P2003`/`P2025` | `errorHandler` (logs with `console.error`) | **500** | `{ message: 'Internal server error' }` |
+| Prisma errors other than `P2002`/`P2003`/`P2025` | `errorHandler` (logs `unhandled_error`) | **500** | `{ message: 'Internal server error' }` |
 | Malformed JSON body (`express.json()` parse error `entity.parse.failed`) | `errorHandler` (translates it to `BadRequestError`) | 400 | `{ message: 'Malformed JSON body', code: 'BAD_REQUEST' }` |
 | JSON body above the parser's limit (`entity.too.large`) | `errorHandler` (translates it to `PayloadTooLargeError`) | 413 | `{ message: 'Payload too large', code: 'PAYLOAD_TOO_LARGE' }` |
 | Network failure calling the auth API | `errorHandler` | 500 | `{ message: 'Internal server error' }` |
@@ -670,16 +672,18 @@ Middleware order in [`src/app.ts`](../src/app.ts):
 
 | # | Middleware | Effect |
 |---|---|---|
-| 1 | `express.json()` | Parses JSON bodies. |
-| 2 | `requestContainerMiddleware` | Sets `req.requestId` (not read anywhere else) and `req.container`. |
-| 3 | `apiKeyMiddleware` | Requires `x-api-key` equal to `API_KEY` (timing-safe compare). |
-| 3b | `authRoutes` | The `/v1/api/auth/*` session routes. They need only the API key. |
-| 4 | `authMiddleware` | Requires `Authorization: Bearer <token>`; `AuthService` calls `POST ${AUTH_API_URL}/auth/validate`. A refusal keeps the status and code of the authentication API; a failure of it is 503. |
-| 5 | `routes` | `/v1/api/...` module routers. |
-| 6 | `errorHandler` | Converts errors to responses (see [Section 12](#12-error-handling)). |
-| 7 | `GET /health` | Returns `{ ok: true, service: 'manager-api' }`. Registered after `errorHandler`. |
+| 1 | `requestIdMiddleware` | Sets `req.requestId` and the `x-request-id` response header. |
+| 2 | `accessLogMiddleware` | Writes one `http_request` log line when the response finishes. |
+| 3 | `express.json()` | Parses JSON bodies. |
+| 4 | `requestContainerMiddleware` | Sets `req.container` and starts the request context that carries the request id. |
+| 5 | `apiKeyMiddleware` | Requires `x-api-key` equal to `API_KEY` (timing-safe compare). |
+| 5b | `authRoutes` | The `/v1/api/auth/*` session routes. They need only the API key. |
+| 6 | `authMiddleware` | Requires `Authorization: Bearer <token>`; `AuthService` calls `POST ${AUTH_API_URL}/auth/validate`. A refusal keeps the status and code of the authentication API; a failure of it is 503. |
+| 7 | `routes` | `/v1/api/...` module routers. |
+| 8 | `errorHandler` | Converts errors to responses (see [Section 12](#12-error-handling)). |
+| 9 | `GET /health` | Returns `{ ok: true, service: 'manager-api' }`. Registered after `errorHandler`. |
 
-The local server ([`src/local.ts`](../src/local.ts)) wraps `app` in an outer Express server that mounts `/docs` → `openApiRoutes` **before** `app` (only if `NODE_ENV !== 'production'` and `DOCS_ENABLED === 'true'`). The Lambda handler uses `app` directly and has no `/docs`.
+The local server ([`src/local.ts`](../src/local.ts)) wraps `app` in an outer Express server that mounts `/docs` → `openApiRoutes` **before** `app` (only if `NODE_ENV !== 'production'` and `DOCS_ENABLED=true`). The Lambda handler uses `app` directly and has no `/docs`.
 
 ### Which endpoints are protected
 
@@ -700,7 +704,7 @@ The local server ([`src/local.ts`](../src/local.ts)) wraps `app` in an outer Exp
 
 ## 14. Testing
 
-Tests use Vitest with Supertest, `globals: true`, `clearMocks: true`. Setup files are [`src/config/zod-openapi.ts`](../src/config/zod-openapi.ts) and [`src/test/setup.ts`](../src/test/setup.ts). Spec files live in `__tests__/` folders: 39 use case specs and 9 route specs inside the modules, one `prismaCall` spec in `src/shared/database/prisma/__tests__/` and three OpenAPI specs in `src/docs/openapi/__tests__/`.
+Tests use Vitest with Supertest, `globals: true`, `clearMocks: true`. Setup files are [`src/config/zod-openapi.ts`](../src/config/zod-openapi.ts) and [`src/test/setup.ts`](../src/test/setup.ts). Spec files live in `__tests__/` folders: 60 use case specs and 20 route specs inside the modules, and 14 more next to the code they test (`src/config`, `src/services/auth`, `src/shared`, `src/__tests__`, with the three OpenAPI specs in `src/docs/openapi/__tests__/`). Integration specs (`*.integration.spec.ts`) are excluded from `npm run test:run`; see [Integration tests](#integration-tests).
 
 ### Use case tests
 
@@ -743,9 +747,20 @@ Reference: [financial-fund-transaction.routes.spec.ts](../src/modules/financial/
 
 [`prisma-call.spec.ts`](../src/shared/database/prisma/__tests__/prisma-call.spec.ts) builds `Prisma.PrismaClientKnownRequestError` instances and checks the P2002 → `ConflictError`, P2003 → `ConflictError` and P2025 → `NotFoundError` translations, and that other errors are rethrown unchanged.
 
+### Integration tests
+
+Location: `__tests__/<m>.repository.integration.spec.ts`. Reference: [`financial-entry.repository.integration.spec.ts`](../src/modules/financial/financial-entry/__tests__/financial-entry.repository.integration.spec.ts).
+
+- They run the real repository against PostgreSQL with `npm run test:integration` ([`vitest.integration.config.ts`](../vitest.integration.config.ts)), never in `npm run test:run`.
+- `TEST_DATABASE_URL` must name a database ending with `_test`; the run stops before any test otherwise. The CI job `integration` sets it to a PostgreSQL service container. The repository has no local database setup: to run them locally, point it at an empty PostgreSQL of your own.
+- Before the specs, the global setup applies the committed migrations and checks them against `schema.prisma` (the check the CI used to run in a separate `migrations-check` job).
+- Each spec calls `resetDatabase()` in `beforeEach`, which empties every table, and `closeDatabase()` in `afterAll`. Create the data a test needs inside the spec; there are no shared fixtures.
+- Spy on `console.warn` (and `console.info` for specs that go through `app`): `prismaCall` logs a unique violation.
+- Prisma also prints the errors it raises (`prisma:error`) to stdout; that output is expected in the tests that check a refused write.
+
 ### OpenAPI tests
 
-Location: [`src/docs/openapi/__tests__/`](../src/docs/openapi/__tests__). These specs import `./test-env` first, which sets the variables required by `config/env.ts`.
+Location: [`src/docs/openapi/__tests__/`](../src/docs/openapi/__tests__). The variables required by `config/env.ts` are set by [`src/test/setup.ts`](../src/test/setup.ts), which Vitest runs before every spec.
 
 | Spec | Checks |
 |---|---|
@@ -761,7 +776,6 @@ Location: [`src/docs/openapi/__tests__/`](../src/docs/openapi/__tests__). These 
 ### Layers without tests
 
 - `controllerAdapter` error paths, and controllers beyond the success paths run by the OpenAPI contract spec.
-- Repositories, Prisma, database and migrations.
 - Global middlewares: request container and auth (API key and error handler are run by `openapi-errors.spec.ts`).
 - `AuthService` and the external auth API.
 - DI container registration.
@@ -789,7 +803,7 @@ A workflow using only the tools in this repository:
 9. **Schema changes:** if `schema.prisma` changed, include the generated migration (see [Section 16](#16-adding-a-new-database-field)).
 10. **Learnings:** ask what you discovered that the next person would trip on (a gotcha, a missing rule, code not to copy, a choice made on the way). Record verified, non-obvious facts in the right document, in the same pull request: pitfalls in [Section 19](#19-common-pitfalls), rules in [CONVENTIONS.md](CONVENTIONS.md), business rules in [DOMAIN.md](DOMAIN.md). See [CLAUDE.md §9](../CLAUDE.md#capturing-learnings).
 
-Pull requests to `develop` or `main` run the `validate` job (lint, type check, tests) without deploying. Pushing to `develop` triggers a deploy to the `dev` stage; pushing to `main` deploys to `prod`. Both run only after `validate` succeeds.
+Pull requests to `develop` or `main` run the `validate` job (lint, type check, unit tests) and the `integration` job (migrations and integration specs against a throwaway PostgreSQL) without deploying. Pushing to `develop` triggers a deploy to the `dev` stage; pushing to `main` deploys to `prod`. Both run only after `validate` and `integration` succeed (the migration job needs both; the deploy needs the migration).
 
 ---
 
@@ -825,6 +839,8 @@ Pull requests to `develop` or `main` run the `validate` job (lint, type check, t
 8. **OpenAPI:** update the entity example and input example in `<m>.openapi.ts`. `openapi-contract.spec.ts` fails if the entity example does not match what the API returns.
 9. **Tests:** add route validation cases for the new field and adjust use case specs if logic changed.
 
+Before any migration reaches `dev` or `prd`, the `integration` job of [`deploy.yml`](../.github/workflows/deploy.yml) applies every committed migration to an empty throwaway PostgreSQL (a service container, no secrets) and runs `prisma migrate diff --from-config-datasource --to-schema ... --exit-code` against `schema.prisma`, in the global setup of the integration tests ([Section 14](#integration-tests)). A `schema.prisma` change without its migration, or a migration that does not produce the schema, fails the job. Both migrate jobs have `needs: [validate, integration]`.
+
 Migrations reach deployed environments through the `migrate-dev` and `migrate-prod` jobs in [`deploy.yml`](../.github/workflows/deploy.yml), which run before `serverless deploy`. For a short time the previous code runs against the new schema, so a migration must stay compatible with the previous code: add before removing, and do not rename or drop a column in the same change that stops using it. If a migration fails, the deploy does not run, and the failed migration is recorded in `_prisma_migrations`, which blocks every later run (`P3009`). Prisma does not undo the statements that ran before the error, so the database may be left partially migrated, and a plain re-run then fails on objects that already exist (`42P07`). To recover:
 
 1. Fix the cause (for example, existing rows that violate a new constraint).
@@ -838,17 +854,17 @@ Wrapping the migration SQL in `BEGIN;` / `COMMIT;` (the migration step above) av
 
 ## 17. Adding a New Environment Variable
 
-1. **[`src/config/env.ts`](../src/config/env.ts):** add it to the `env` object using the existing helpers.
-   - `required(name)`: throws `Missing required env var: <name>` **at import time** if unset or empty.
-   - `optional(name, fallback?)`: returns the value or the fallback; may be `undefined`.
-   - `numberVar(name, fallback?)`: parses a number; throws if missing without fallback or not numeric.
+1. **[`src/config/env.ts`](../src/config/env.ts):** declare it in `envSchema` with its type and range, and a `.default(...)` if it is optional; then expose it in the object that `parseEnv` returns (e.g. `apiKey: values.API_KEY`).
+   - A missing or invalid value makes the module throw **at import time**, with one error that lists every problem.
+   - An empty value counts as not set, so an optional variable takes its default.
+   - Add a test for the new rule in [`src/config/__tests__/env.spec.ts`](../src/config/__tests__/env.spec.ts). For a required variable, add a test value in [`src/test/setup.ts`](../src/test/setup.ts), or every spec that loads `env.ts` fails.
 
-   Read it through `env` (e.g. `env.apiKey`). Exception: `prisma.client.ts` reads `process.env.DATABASE_URL` directly.
+   Read it through `env` (e.g. `env.apiKey`), never through `process.env`.
 2. **Local development:** add it to your `.env`, and add it to [`.env.example`](../.env.example) so others know it exists.
 3. **Serverless:** to make it available in Lambda, add it to `provider.environment` in [`serverless.yml`](../serverless.yml), e.g. `MY_VAR: ${env:MY_VAR}`. `.env*` files are excluded from the deployment package, so `dotenv` will not supply values in Lambda.
-4. **CI/CD:** the deploy jobs in [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) set `NODE_ENV`, `DATABASE_URL`, `API_KEY`, `AUTH_API_KEY` and `AUTH_CLIENT_SECRET` (secrets) and `AUTH_API_URL` (variable) for `serverless deploy`. A new variable must be added to both `deploy-dev` and `deploy-prod`, typically from GitHub secrets or vars.
+4. **CI/CD:** the deploy jobs in [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) set `NODE_ENV` and take `DATABASE_URL`, `API_KEY`, `AUTH_API_URL`, `AUTH_API_KEY` and `AUTH_CLIENT_SECRET` from GitHub secrets for `serverless deploy`. A new variable must be added to both `deploy-dev` and `deploy-prod`, typically from GitHub secrets or vars.
 
-**The risk:** a variable that is `required()` in `env.ts` and listed in `.env.example` but missing from `serverless.yml` `provider.environment` or from the CI deploy `env`. Locally it works because `.env` is loaded; in the Lambda the app throws at startup. `AUTH_API_KEY` must exist as a secret in the GitHub environments `dev` and `prd` before the next deploy.
+**The risk:** a variable that is required in `env.ts` and listed in `.env.example` but missing from `serverless.yml` `provider.environment` or from the CI deploy `env`. Locally it works because `.env` is loaded; in the Lambda the app throws at startup. `AUTH_API_KEY` must exist as a secret in the GitHub environments `dev` and `prd` before the next deploy.
 
 When adding a required variable, check all four places.
 
@@ -865,7 +881,8 @@ When adding a required variable, check all four places.
 - [ ] Route spec and use case specs added or updated.
 - [ ] `npm run lint` passes.
 - [ ] `npm run check:ts` passes.
-- [ ] `npm run test:run` passes.
+- [ ] `npm run test:run` passes, and `npm run test:integration` in the CI (or locally against a `_test` database) when a repository, the schema or a migration changed.
+- [ ] `npm run audit:prod` run, and the differences from the three known findings reported (it does not block; see [Section 19](#19-common-pitfalls), item 18).
 - [ ] Diff reviewed; no debug output left (`console.log` triggers an ESLint warning).
 - [ ] No known exception (Sections [6](#6-schemas-and-validation), [8](#8-use-cases), [19](#19-common-pitfalls)) copied into new code.
 - [ ] Learnings from the task recorded in the right document, or none found ([Section 15](#15-development-workflow), step 10).
@@ -897,7 +914,11 @@ When adding a required variable, check all four places.
 14. **New env vars missing in deployment.** See [Section 17](#17-adding-a-new-environment-variable).
 15. **Ignoring the value returned by `openApiRegistry.register()`.** Passing the original schema to `registerPath` inlines it and leaves an unused component; `openapi-document.spec.ts` fails on unused components.
 16. **OpenAPI examples that break a business rule.** `openapi-contract.spec.ts` sends each documented example through the real use cases, with a repository mock whose `findById` answers only for the example's own id. An example that a use case rejects (e.g. a category whose `parentCategoryId` equals its own id) makes the contract spec fail with that error.
-17. **Mixed line endings.** Some tracked files use CRLF (`app.ts`, `serverless.yml`, `deploy.yml`, `.env.example`) and others LF (the docs, most modules). `sed -i` in Git Bash rewrites a CRLF file as LF, which shows up as a whole-file diff. Edit with the editor tools, or check with `git ls-files --eol <file>` and restore the original endings.
+17. **Line endings.** [`.gitattributes`](../.gitattributes) sets `* text=auto eol=lf`, so every text file is committed and checked out with LF, whatever the editor or `core.autocrlf` of the machine. A file saved with CRLF is normalized by Git on `git add` (a warning like `CRLF will be replaced by LF` is expected), and `sed -i` in Git Bash never shows a whole-file diff. If an old checkout still shows files as modified only by their line endings, run `git add --renormalize .` and check that `git diff --cached --ignore-cr-at-eol` is empty.
+18. **A lockfile that works on your machine but fails `npm ci` on the CI.** The CI runs on Linux. A lockfile generated on Windows or macOS can leave out optional dependencies of other platforms, and `npm ci` then stops with `Missing: <package> from lock file`. After you change a dependency, regenerate the lockfile on Linux with the Node of the CI and check `npm ci` there before the push. Run the check on a copy of the project, so the container never touches your `node_modules`: `docker run --rm -v "${PWD}:/src:ro" node:24-slim sh -c "mkdir /w && cp /src/package.json /src/package-lock.json /w && cd /w && npm ci --ignore-scripts"` (PowerShell; use `$(pwd)` in a POSIX shell). To regenerate the lockfile itself, run `npm install --package-lock-only` in the same kind of container. To fix only the production findings with a minimal diff, run `npm audit fix --omit=dev --package-lock-only` in that container; without `--omit=dev` it changes the development tools too, and `--force` can downgrade a major version (for the Prisma CLI findings it suggests `prisma@6.12.0`). `npm run audit:prod` lists the production findings. Three remain in the Prisma CLI chain (`effect` → `@prisma/config` → `prisma`): they are not in the Lambda bundle and only have the downgrade as a fix, so treat them as known until Prisma releases a fix. Dependabot pull requests do not have this problem: they run on Linux ([dependabot.yml](../.github/dependabot.yml) groups minor and patch updates weekly and GitHub Actions monthly, and ignores the major versions of `express`, `@types/express` and `serverless`, which are explicit decisions).
+19. **Logging with `console`, or logging request data.** Use `logger`, which writes one JSON line and adds the request id, and never log a header, a body, a query string, a key or a connection string ([CONVENTIONS.md §16](CONVENTIONS.md#16-formatting-and-static-analysis)). In a spec that goes through `app`, spy on `console.info` too: the access log writes a line for every request.
+20. **Losing the request id in a new place.** The request context starts in `requestContainerMiddleware`, after the body parser, because the parser continues from a stream event that would drop a context started earlier. Code that runs before it, or in an event listener such as `res.on('finish')`, gets no id from the context and must pass `requestId` explicitly, as `accessLogMiddleware` and `errorHandler` do.
+21. **A Prisma or `@prisma/adapter-pg` update that changes the error shape.** `prismaCall` reads the columns of a unique violation from `meta.driverAdapterError.cause.constraint.fields` (or `meta.target`). With `@prisma/adapter-pg` 7.3, the version locked here, the real error has `fields`; with 7.10 (the version of the API template) it has `{ index: '<constraint name>' }` instead, and the log would lose the columns. The mocked `prisma-call.spec.ts` cannot notice; `ledger.repository.integration.spec.ts` fails, so run the integration job before merging a Prisma update.
 
 ---
 

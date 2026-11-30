@@ -1,4 +1,3 @@
-import '@docs/openapi/__tests__/test-env';
 import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from '@config/env';
@@ -8,6 +7,7 @@ import { app } from '../app';
 // bearer token for everything else
 describe('App authentication order', () => {
   beforeEach(() => {
+    vi.spyOn(console, 'info').mockImplementation(() => undefined);
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   });
 

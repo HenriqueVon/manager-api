@@ -19,7 +19,7 @@ export function createOpenApiDocument() {
     info: {
       title       : 'Manager API',
       version     : '1.0.0',
-      description : 'Manager API documentation',
+      description : 'Manager API documentation.\n\nEvery response, success or error, carries an `x-request-id` header with the id of the request in the logs of this API. A caller may send its own `x-request-id` (letters, digits, dot, underscore and hyphen, up to 100 characters) to correlate its logs; on AWS the API Gateway request id is used instead.',
     },
 
     tags: openApiTags,

@@ -8,6 +8,7 @@ How to operate in this repository. The detailed rules live in `docs/`; this file
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): how to work here, with commands, step-by-step guides and pitfalls.
 - [docs/CONVENTIONS.md](docs/CONVENTIONS.md): the rules new code must follow (MUST / SHOULD / AVOID).
 - [docs/DOMAIN.md](docs/DOMAIN.md): business concepts and rules per module, marked as enforced, stored only or open.
+- [docs/SERVERLESS.md](docs/SERVERLESS.md): how the API behaves on AWS Lambda (database connections, limits, observability) and what is not configured yet. Read it when changing `serverless.yml`, the pool or the deploy.
 
 Read the sections relevant to the task before editing.
 
@@ -69,7 +70,7 @@ Follow [docs/CONVENTIONS.md](docs/CONVENTIONS.md):
 - Never write to the production database. The user applies production changes.
 - Read-only queries: state the query and the target database before running them.
 - Check the impact on constraints, relations and referential actions, and on existing data. Provide diagnostic queries when a constraint could fail.
-- Integrity changes need tests. When behavior can only be verified against a real database (no DB tests exist yet), say so explicitly.
+- Integrity changes need tests. Behavior that only a real database shows (constraints, foreign keys, transactions) goes in an integration spec (`*.integration.spec.ts`, `npm run test:integration`), which runs against PostgreSQL in the CI job `integration`. If you could not run it, say so explicitly.
 
 ## 8. Tests and Verification
 
@@ -81,6 +82,7 @@ Before reporting a change as done, run and report each step:
 4. Full suite: `npm run test:run`, when the change is not trivially isolated.
 5. `git diff` / `git status`: only intended files changed; no stray files.
 6. No debug code (`console.log`, commented code); no known exception copied.
+7. `npm run audit:prod`, at the end of every task (new advisories appear without any change here). Compare the output with the known findings and report the differences; do not block on them. When `package.json` or `package-lock.json` changed, say so in the report. Three known findings in the Prisma CLI chain (`effect` → `@prisma/config` → `prisma`): their only fix downgrades `prisma`, and they are not in the Lambda bundle.
 
 Use only the scripts in `package.json`. `npm run test` starts watch mode; use `test:run`. Never run the `deploy:*`, `remove:*` or `logs:*` scripts. "It compiles" is not done.
 
@@ -91,7 +93,8 @@ Update documentation only when the change actually alters:
 - architecture → `docs/ARCHITECTURE.md`;
 - development workflow → `docs/DEVELOPMENT.md`;
 - a convention → `docs/CONVENTIONS.md`;
-- a business rule or domain concept → `docs/DOMAIN.md`.
+- a business rule or domain concept → `docs/DOMAIN.md`;
+- Lambda settings (`serverless.yml`, pool, limits, throttling) → `docs/SERVERLESS.md`.
 
 Internal changes that do not alter documented behavior or rules do not require doc updates.
 
@@ -152,3 +155,4 @@ The user reviews and commits manually.
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
 - [docs/CONVENTIONS.md](docs/CONVENTIONS.md)
 - [docs/DOMAIN.md](docs/DOMAIN.md)
+- [docs/SERVERLESS.md](docs/SERVERLESS.md)

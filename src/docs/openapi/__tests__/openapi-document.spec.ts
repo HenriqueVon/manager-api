@@ -1,4 +1,3 @@
-import './test-env';
 import { describe, it, expect } from 'vitest';
 import { Prisma } from '@prisma/client';
 import routes, { authRoutes } from '../../../routes';
@@ -147,6 +146,14 @@ describe('OpenAPI document', () => {
           expect(response.$ref, `${name} ${status}`).toMatch(/^#\/components\/responses\//);
         }
       });
+    });
+
+    it('should document the x-request-id header on every shared response and in the description', () => {
+      for (const [name, response] of Object.entries<any>(document.components.responses)) {
+        expect(response.headers?.['x-request-id'], name).toBeDefined();
+      }
+
+      expect(document.info.description).toContain('x-request-id');
     });
   });
 

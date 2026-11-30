@@ -25,6 +25,15 @@ type SchemaReference = { $ref: string };
 
 const schemaRef = (name: string): SchemaReference => ({ $ref: `#/components/schemas/${name}` });
 
+// Set by requestIdMiddleware on every response, success or error. Documented on the shared error responses;
+// the document description says that the success responses carry it too.
+export const requestIdHeader = {
+  'x-request-id': {
+    description : 'Id of the request in the logs of this API. It is the API Gateway request id, the x-request-id sent by the caller (letters, digits, dot, underscore and hyphen, up to 100 characters) or a new UUID.',
+    schema      : { type: 'string' as const },
+  },
+};
+
 function registerJsonResponse(
   name: ResponseName,
   description: string,
@@ -32,7 +41,8 @@ function registerJsonResponse(
 ) {
   openApiRegistry.registerComponent('responses', name, {
     description,
-    content: {
+    headers : requestIdHeader,
+    content : {
       'application/json': { schema },
     },
   });
@@ -83,6 +93,7 @@ registerJsonResponse(
 openApiRegistry.registerComponent('responses', 'TooManyRequests', {
   description : 'Too many attempts, refused by the authentication API (RATE_LIMITED). Try again after the number of seconds in Retry-After.',
   headers     : {
+    ...requestIdHeader,
     'Retry-After': {
       description : 'Seconds to wait before trying again',
       schema      : { type: 'integer' },

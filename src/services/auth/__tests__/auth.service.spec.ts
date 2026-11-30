@@ -1,4 +1,3 @@
-import '@docs/openapi/__tests__/test-env';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from '@config/env';
 import { AuthService } from '../auth.service';
@@ -234,6 +233,7 @@ describe('AuthService', () => {
       await expect(sut.refresh('session.secret', {})).rejects.toBeDefined();
 
       const logged = JSON.stringify(vi.mocked(console.error).mock.calls);
+      expect(logged).toContain('auth_api_unreachable');
       expect(logged).not.toContain('session.secret');
     });
   });

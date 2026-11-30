@@ -1,12 +1,12 @@
 import type { Request, Response, NextFunction } from 'express';
 import { container } from 'tsyringe';
-import { randomUUID } from 'crypto';
+import { requestContext } from '@shared/logging/request-context';
 
+// Runs after the body parser (see request-context.ts). Each request receives its own child container. No
+// registration uses a scoped lifecycle, so every request still shares the singletons registered in
+// src/shared/container/index.ts. It also starts the request context that carries the request id.
 export function requestContainerMiddleware(req: Request, _res: Response, next: NextFunction) {
-  req.requestId = req.requestId ?? randomUUID();
-  
-  // Each request receives an isolated DI container
-  // to avoid shared state and side effects between requests
   req.container = container.createChildContainer();
-  next();
+
+  requestContext.run({ requestId: req.requestId ?? 'unknown' }, () => next());
 }
