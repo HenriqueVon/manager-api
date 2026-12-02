@@ -299,6 +299,18 @@ describe('FinancialFundTransaction routes', () => {
       });
     });
 
+    it('should allow clearing additionalDescription with null', async () => {
+      const response = await request(app)
+        .patch(`/financial/funds/transactions/${validCuid}`)
+        .send({ additionalDescription: null });
+
+      expect(response.status).toBe(200);
+
+      const requestReceived = controllerSpy.mock.calls[0][1] as Request;
+
+      expect(requestReceived.body).toEqual({ additionalDescription: null });
+    });
+
     it('should return 400 when body is empty', async () => {
       const response = await request(app)
         .patch(`/financial/funds/transactions/${validCuid}`)
