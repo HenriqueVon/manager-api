@@ -195,6 +195,14 @@ describe('FinancialFundTransaction routes', () => {
       expect(requestReceived.body.amountDebit).toBe(0);
     });
 
+    it('should accept a body without additionalDescription', async () => {
+      const response = await request(app)
+        .post('/financial/funds/transactions')
+        .send({ ...validBody, additionalDescription: undefined });
+
+      expect(response.status).toBe(201);
+    });
+
     it('should return 400 when transactionDate is invalid', async () => {
       const response = await request(app)
         .post('/financial/funds/transactions')
