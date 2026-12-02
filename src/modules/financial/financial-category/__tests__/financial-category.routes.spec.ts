@@ -35,7 +35,6 @@ describe('FinancialCategory routes', () => {
   const validBody = {
     name             : 'SUPERMARKET',
     type             : 'EXPENSE',
-    balance          : 0,
     ledgerId         : 'cm1234567890abcdefghijkl',
     parentCategoryId : 'cm0987654321zyxwvutsrqpo',
   };
@@ -133,7 +132,6 @@ describe('FinancialCategory routes', () => {
         .post('/financial/categories')
         .send({
           type             : 'EXPENSE',
-          balance          : 0,
           ledgerId         : 'cm1234567890abcdefghijkl',
           parentCategoryId : 'cm0987654321zyxwvutsrqpo',
         });
@@ -143,21 +141,14 @@ describe('FinancialCategory routes', () => {
       expect(controllerSpy).not.toHaveBeenCalled();
     });
 
-    it('should default balance to 0', async () => {
+    it('should return 400 when balance is sent, since only fund transactions change it', async () => {
       const response = await request(app)
         .post('/financial/categories')
-        .send({
-          name             : 'SUPERMARKET',
-          type             : 'EXPENSE',
-          ledgerId         : 'cm1234567890abcdefghijkl',
-          parentCategoryId : 'cm0987654321zyxwvutsrqpo',
-        });
+        .send({ ...validBody, balance: 1000 });
 
-      expect(response.status).toBe(201);
-
-      const requestReceived = controllerSpy.mock.calls[0][1] as Request;
-
-      expect(requestReceived.body.balance).toBe(0);
+      expect(response.status).toBe(400);
+      expect(response.body.message).toBe('Invalid body');
+      expect(controllerSpy).not.toHaveBeenCalled();
     });
 
     it('should return 400 when name is longer than 100 characters', async () => {
@@ -166,7 +157,6 @@ describe('FinancialCategory routes', () => {
         .send({
           name             : 'x'.repeat(101),
           type             : 'EXPENSE',
-          balance          : 0,
           ledgerId         : 'cm1234567890abcdefghijkl',
           parentCategoryId : 'cm0987654321zyxwvutsrqpo',
         });
@@ -182,7 +172,6 @@ describe('FinancialCategory routes', () => {
         .send({
           name             : 'x'.repeat(2),
           type             : 'EXPENSE',
-          balance          : 0,
           ledgerId         : 'cm1234567890abcdefghijkl',
           parentCategoryId : 'cm0987654321zyxwvutsrqpo',
         });
@@ -198,7 +187,6 @@ describe('FinancialCategory routes', () => {
         .send({
           name             : 'SUPERMARKET',
           type             : 'NOT_A_VALUE',
-          balance          : 0,
           ledgerId         : 'cm1234567890abcdefghijkl',
           parentCategoryId : 'cm0987654321zyxwvutsrqpo',
         });

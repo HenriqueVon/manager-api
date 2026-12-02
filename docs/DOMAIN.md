@@ -71,7 +71,7 @@ A real account where money is held, e.g. Nubank, Itaú, Revolut, Binance.
 - Belongs to a ledger; has a currency.
 - *Enforced:* `name` is unique **across all ledgers** (normalized). See [Open questions](#210-open-questions).
 - *Enforced:* `type` is `PERSONAL` or `BUSINESS`.
-- *Stored only:* `balance` (optional decimal).
+- *Enforced:* `balance` starts at 0 and is only changed by fund transactions (see [Section 2.9](#29-cross-entity-rules)). The API does not accept it.
 
 ### 2.5 Fund (Caixa)
 
@@ -79,7 +79,7 @@ A pool of money with a purpose, e.g. basic expenses, emergency fund, vacation fu
 
 - Belongs to a ledger; has a currency.
 - *Enforced:* `name` is unique **within the ledger** (normalized).
-- *Stored only:* `balance` (optional decimal).
+- *Enforced:* `balance` starts at 0 and is only changed by fund transactions (see [Section 2.9](#29-cross-entity-rules)). The API does not accept it.
 
 ### 2.6 Category (Plano de contas)
 
@@ -90,7 +90,7 @@ A node of the chart of accounts, used to classify movements, e.g. Supermarket un
 - *Enforced:* the parent belongs to the same ledger. A category that has subcategories cannot be deleted.
 - *Enforced:* `name` is unique among siblings (same ledger and parent).
   - Known gaps, listed in [ARCHITECTURE.md §15](ARCHITECTURE.md#15-known-architectural-inconsistencies): duplicate root names are not blocked by the database, and create stores the non-normalized name.
-- *Stored only:* `balance` (decimal, default 0).
+- *Enforced:* `balance` starts at 0 and is only changed by fund transactions, counting only the transactions that point at this category, not its subcategories (see [Section 2.9](#29-cross-entity-rules)). The API does not accept it.
 - *Enforced:* a category cannot be its own parent (database `CHECK`) or be moved under one of its descendants (cycle). A subcategory has the same `type` as its parent: creating, moving or changing the `type` of a category that would break this is rejected (`409`).
   - The cycle and `type` checks are not atomic with the write. Rows created before this rule may already break the `type` rule; no data migration was done.
 
@@ -116,6 +116,7 @@ A movement of money in a fund, on a date, through a bank account.
 - *Enforced:* exactly one of `amountCredit` / `amountDebit` is greater than 0 on create. Both are ≥ 0.
   - Known gap: on update, the rule is checked only when both amounts are sent ([ARCHITECTURE.md §15](ARCHITECTURE.md#15-known-architectural-inconsistencies)).
 - Belongs to a ledger and references a description, a fund, a category and a bank account. *Enforced:* the fund, the category and the bank account belong to the transaction's ledger.
+- *Enforced:* creating, updating or deleting one (single or bulk) recalculates the `balance` of its fund, category and bank account in the same database transaction. An update that moves it to another fund, category or bank account recalculates both the old and the new one (see [Section 2.9](#29-cross-entity-rules)).
 - *Stored only:* `transactionDate` (date only), `additionalDescription`.
 
 ### 2.9 Cross-Entity Rules
@@ -126,7 +127,9 @@ A movement of money in a fund, on a date, through a bank account.
 - **No orphan deletes.** A record that is still referenced (ledger, currency, description, bank account, fund, category) cannot be deleted (`409`).
 - **Bulk delete.** Every record has `POST <path>/bulk-delete` (`{ "ids": [...] }`, from 1 to 100 ids, a repeated id is deleted once; `204`). All or none, and the error lists the ids that stopped it in `ids`: `404` when some id does not exist (checked first), `409` when some record is still referenced (same rule as *No orphan deletes*). Entries, fund transactions and payment methods are not referenced by anything, so only `404` applies. A category with subcategories counts as referenced even when its subcategories are in the same call: delete them first. If a record becomes used between the check and the delete, the database refuses the whole delete: the API answers a `409` without `ids`, and nothing is deleted.
 - **Normalized names.** Unique names are compared and stored trimmed and in upper case, e.g. `" europe "` → `EUROPE`. Known gap: category create, see [Section 2.6](#26-category-plano-de-contas).
-- **Balances are not computed.** `balance` fields are stored as sent by the client. Entries and fund transactions do not update them (Open).
+- **Balances come from fund transactions.** The `balance` of a fund, a category and a bank account is the sum of `amountCredit` minus `amountDebit` of the fund transactions that point at it, whatever their date. The opening balance does not exist and the API does not accept `balance`.
+  - Creating, updating or deleting a fund transaction (single or bulk) first locks the transaction rows it changes (`SELECT ... FOR NO KEY UPDATE`, by id), then the fund, category and bank account rows whose balance changes (always in that order, each by id), writes the transaction and recomputes those balances with `SUM`, all in one database transaction. Concurrent writes for the same row wait for each other, so no balance update is lost. Rows created before this rule keep the balance they were stored with until the next transaction touches them; no backfill was done.
+  - Entries do not touch balances.
 
 ### 2.10 Open Questions
 
@@ -134,7 +137,7 @@ Decisions not taken yet. Do not implement an answer without a decision.
 
 | Question | Current behavior |
 |---|---|
-| Should balances be derived from entries and fund transactions? | Balances are plain writable fields |
+| Should a category balance include its subcategories? | No, only the transactions that point at the category |
 | Should bank account names be unique per ledger, like funds? | Unique across all ledgers |
 | Where is the payment method used (e.g. on entries)? | Not referenced by any record |
 | Must `amountPaid` ≤ `amount` on entries? | Not checked |

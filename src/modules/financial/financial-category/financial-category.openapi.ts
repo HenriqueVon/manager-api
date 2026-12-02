@@ -29,7 +29,6 @@ const updateFinancialCategoryInput = openApiRegistry.register(
 const financialCategoryInputExample = {
   name             : 'SUPERMARKET',
   type             : 'EXPENSE',
-  balance          : 0,
   ledgerId         : 'cm1234567890abcdefghijkl',
   parentCategoryId : 'cm0987654321zyxwvutsrqpo',
 };
