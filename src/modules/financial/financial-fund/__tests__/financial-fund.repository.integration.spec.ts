@@ -34,7 +34,6 @@ describe('FinancialFundRepository (PostgreSQL)', () => {
   function fund(overrides: Partial<CreateFinancialFundDto> = {}): CreateFinancialFundDto {
     return {
       name                : 'WALLET',
-      balance             : 0,
       ledgerId            : fixture.ledger.id,
       financialCurrencyId : fixture.real.id,
       ...overrides,
@@ -71,14 +70,14 @@ describe('FinancialFundRepository (PostgreSQL)', () => {
   });
 
   describe('create and find', () => {
-    it('should store a record with a generated id and the balance as Decimal, and read back a column without balance as null', async () => {
-      const withBalance = await sut.create(fund({ balance: 10.1 }));
+    it('should store a record with a generated id and the balance as Decimal starting at 0, and read back a column without balance as null', async () => {
+      const withBalance = await sut.create(fund());
       const withoutBalance = await prisma.financialFund.create({
         data: { name: 'EMPTY', ledgerId: fixture.ledger.id, financialCurrencyId: fixture.real.id },
       });
 
       expect(withBalance.id).toMatch(/^c[a-z0-9]{20,}$/);
-      expect(withBalance.balance?.toFixed(2)).toBe('10.10');
+      expect(withBalance.balance?.toFixed(2)).toBe('0.00');
       expect((await sut.findById(withoutBalance.id))?.balance).toBeNull();
       expect(await sut.findById(withBalance.id)).toEqual(withBalance);
       expect(await sut.findById(MISSING_ID)).toBeNull();
@@ -124,7 +123,8 @@ describe('FinancialFundRepository (PostgreSQL)', () => {
 
   describe('findMany', () => {
     async function seedThree() {
-      await sut.create(fund({ name: 'A WALLET', balance: 5 }));
+      const wallet = await sut.create(fund({ name: 'A WALLET' }));
+      await prisma.financialFund.update({ where: { id: wallet.id }, data: { balance: 5 } });
       await sut.create(fund({ name: 'B SAVINGS', ledgerId: fixture.otherLedger.id }));
       await sut.create(fund({ name: 'C ABROAD', financialCurrencyId: fixture.dollar.id }));
     }
@@ -157,10 +157,9 @@ describe('FinancialFundRepository (PostgreSQL)', () => {
       const created = await sut.create(fund());
       await new Promise((resolve) => setTimeout(resolve, 10));
 
-      const updated = await sut.update(created.id, { name: 'RENAMED', balance: 20.5 });
+      const updated = await sut.update(created.id, { name: 'RENAMED' });
 
       expect(updated).toMatchObject({ id: created.id, name: 'RENAMED' });
-      expect(updated.balance?.toFixed(2)).toBe('20.50');
       expect(updated.createdAt).toEqual(created.createdAt);
       expect(updated.updatedAt.getTime()).toBeGreaterThan(created.updatedAt.getTime());
     });
@@ -169,7 +168,7 @@ describe('FinancialFundRepository (PostgreSQL)', () => {
       await sut.create(fund({ name: 'TAKEN' }));
       const other = await sut.create(fund({ name: 'OTHER' }));
 
-      await expect(sut.update(MISSING_ID, { balance: 1 })).rejects.toBeInstanceOf(NotFoundError);
+      await expect(sut.update(MISSING_ID, { name: 'MISSING' })).rejects.toBeInstanceOf(NotFoundError);
       await expect(sut.delete(MISSING_ID)).rejects.toBeInstanceOf(NotFoundError);
       await expect(sut.update(other.id, { name: 'TAKEN' })).rejects.toBeInstanceOf(ConflictError);
     });

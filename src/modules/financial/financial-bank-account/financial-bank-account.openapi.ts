@@ -29,7 +29,6 @@ const updateFinancialBankAccountInput = openApiRegistry.register(
 const financialBankAccountInputExample = {
   name                : 'REVOLUT',
   type                : 'PERSONAL',
-  balance             : 1000,
   ledgerId            : 'cm1234567890abcdefghijkl',
   financialCurrencyId : 'cm1234567890abcdefghijkl',
 };

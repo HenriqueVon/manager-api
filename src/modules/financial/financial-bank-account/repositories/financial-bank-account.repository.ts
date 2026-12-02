@@ -10,7 +10,7 @@ import { PaginatedResponseDto } from '@shared/dtos/paginated-response.dto';
 @injectable()
 export class FinancialBankAccountRepository implements IFinancialBankAccountRepository {
   async create(data: CreateFinancialBankAccountDto): Promise<FinancialBankAccount> {
-    return prismaCall(() => prisma.financialBankAccount.create({ data }));
+    return prismaCall(() => prisma.financialBankAccount.create({ data: { ...data, balance: 0 } }));
   }
 
   async findById(id: string): Promise<FinancialBankAccount | null> {
