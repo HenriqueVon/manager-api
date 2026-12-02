@@ -5,7 +5,6 @@ export const updateFinancialBankAccountSchema = z
   .object({
     name                : z.string().min(3, 'Name must have at least 3 characters').max(100, 'Name must have at most 100 characters').optional(),
     type                : z.enum(FinancialBankAccountType).optional(),
-    balance             : z.number().optional(),
     ledgerId            : z.string().optional(),
     financialCurrencyId : z.string().optional(),
   })

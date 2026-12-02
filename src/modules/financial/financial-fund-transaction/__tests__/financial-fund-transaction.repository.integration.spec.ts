@@ -258,4 +258,66 @@ describe('FinancialFundTransactionRepository (PostgreSQL)', () => {
       expect(await sut.exists(third.id)).toBe(true);
     });
   });
+
+  // Credits minus debits of the transactions, for the fund, the category and the bank account of the fixture
+  async function balances() {
+    const [fund, category, bankAccount] = await Promise.all([
+      prisma.financialFund.findUniqueOrThrow({ where: { id: fixture.fund.id } }),
+      prisma.financialCategory.findUniqueOrThrow({ where: { id: fixture.category.id } }),
+      prisma.financialBankAccount.findUniqueOrThrow({ where: { id: fixture.bankAccount.id } }),
+    ]);
+
+    return [fund.balance?.toFixed(2), category.balance.toFixed(2), bankAccount.balance?.toFixed(2)];
+  }
+
+  describe('balances', () => {
+    it('should set the balance of the fund, the category and the bank account to credits minus debits, the new transaction included', async () => {
+      await sut.create(transaction({ amountCredit: 100.5, amountDebit: 0 }));
+      expect(await balances()).toEqual(['100.50', '100.50', '100.50']);
+
+      await sut.create(transaction({ amountCredit: 0, amountDebit: 30.25 }));
+      expect(await balances()).toEqual(['70.25', '70.25', '70.25']);
+    });
+
+    it('should recalculate from the transactions, ignoring a balance written by hand', async () => {
+      await prisma.financialFund.update({ where: { id: fixture.fund.id }, data: { balance: 999 } });
+
+      await sut.create(transaction({ amountCredit: 10 }));
+
+      expect(await balances()).toEqual(['10.00', '10.00', '10.00']);
+    });
+
+    it('should only count the transactions that point at each row', async () => {
+      const otherCategory = await prisma.financialCategory.create({ data: { name: 'OTHER', ledgerId: fixture.ledger.id, type: 'INCOME' } });
+
+      await sut.create(transaction({ amountCredit: 100 }));
+      await sut.create(transaction({ amountCredit: 40, financialCategoryId: otherCategory.id }));
+
+      expect(await balances()).toEqual(['140.00', '100.00', '140.00']);
+      expect((await prisma.financialCategory.findUniqueOrThrow({ where: { id: otherCategory.id } })).balance.toFixed(2)).toBe('40.00');
+    });
+
+    it('should leave every balance as it was when the insert fails', async () => {
+      await sut.create(transaction({ amountCredit: 100 }));
+
+      await expect(sut.create(transaction({ amountCredit: 50, financialCategoryId: fixture.otherCategory.id }))).rejects.toBeInstanceOf(ConflictError);
+
+      expect(await balances()).toEqual(['100.00', '100.00', '100.00']);
+    });
+
+    it('should not lose a balance update when many transactions are inserted at the same time', async () => {
+      const credits = Array.from({ length: 20 }, (_, index) => index + 1);
+      const debits = Array.from({ length: 10 }, () => 2.5);
+
+      await Promise.all([
+        ...credits.map((amountCredit) => sut.create(transaction({ amountCredit, amountDebit: 0 }))),
+        ...debits.map((amountDebit) => sut.create(transaction({ amountCredit: 0, amountDebit }))),
+      ]);
+
+      // 1 + 2 + ... + 20 = 210, minus 10 x 2.5 = 25
+      expect(await balances()).toEqual(['185.00', '185.00', '185.00']);
+      expect(await prisma.financialFundTransaction.count()).toBe(30);
+    });
+  });
+
 });

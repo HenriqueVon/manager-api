@@ -28,7 +28,6 @@ const updateFinancialFundInput = openApiRegistry.register(
 
 const financialFundInputExample = {
   name                : 'BASIC EXPENSES',
-  balance             : 0,
   ledgerId            : 'cm1234567890abcdefghijkl',
   financialCurrencyId : 'cm1234567890abcdefghijkl',
 };

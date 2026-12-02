@@ -116,7 +116,6 @@ describe('FinancialBankAccount routes', () => {
     const validBody = {
       name                : 'REVOLUT',
       type                : 'PERSONAL',
-      balance             : 1000,
       ledgerId            : validCuid,
       financialCurrencyId : validCuid,
     };
@@ -183,23 +182,14 @@ describe('FinancialBankAccount routes', () => {
       expect(controllerSpy).not.toHaveBeenCalled();
     });
 
-    it('should apply default balance and call create controller', async () => {
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      const { balance: _balance, ...bodyWithoutBalance } = validBody;
-
+    it('should return 400 when balance is sent, since only fund transactions change it', async () => {
       const response = await request(app)
         .post('/financial/bank-accounts')
-        .send(bodyWithoutBalance);
+        .send({ ...validBody, balance: 1000 });
 
-      expect(response.status).toBe(201);
-      expect(controllerSpy).toHaveBeenCalledTimes(1);
-
-      const requestReceived = controllerSpy.mock.calls[0][1] as Request;
-
-      expect(requestReceived.body).toEqual({
-        ...bodyWithoutBalance,
-        balance: 0,
-      });
+      expect(response.status).toBe(400);
+      expect(response.body.message).toBe('Invalid body');
+      expect(controllerSpy).not.toHaveBeenCalled();
     });
 
     it('should call create controller when body is valid', async () => {
@@ -288,7 +278,7 @@ describe('FinancialBankAccount routes', () => {
     it('should call update controller when request is valid', async () => {
       const response = await request(app)
         .patch(`/financial/bank-accounts/${validCuid}`)
-        .send({ name: 'ACTIVOBANK', balance: 1500 });
+        .send({ name: 'ACTIVOBANK' });
 
       expect(response.status).toBe(200);
       expect(controllerSpy).toHaveBeenCalledTimes(1);

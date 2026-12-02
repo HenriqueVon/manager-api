@@ -30,7 +30,7 @@ describe('FinancialCategoryRepository (PostgreSQL)', () => {
   }
 
   function category(overrides: Partial<CreateFinancialCategoryDto> = {}): CreateFinancialCategoryDto {
-    return { name: 'HOME', type: 'EXPENSE', balance: 0, ledgerId: fixture.ledger.id, ...overrides };
+    return { name: 'HOME', type: 'EXPENSE', ledgerId: fixture.ledger.id, ...overrides };
   }
 
   beforeEach(async () => {
@@ -44,12 +44,12 @@ describe('FinancialCategoryRepository (PostgreSQL)', () => {
   });
 
   describe('create and find', () => {
-    it('should store a root category with a generated id and the balance as Decimal', async () => {
-      const created = await sut.create(category({ balance: 10.1 }));
+    it('should store a root category with a generated id and the balance as Decimal starting at 0', async () => {
+      const created = await sut.create(category());
 
       expect(created.id).toMatch(/^c[a-z0-9]{20,}$/);
       expect(created).toMatchObject({ name: 'HOME', type: 'EXPENSE', parentCategoryId: null });
-      expect(created.balance.toFixed(2)).toBe('10.10');
+      expect(created.balance.toFixed(2)).toBe('0.00');
       expect(await sut.findById(created.id)).toEqual(created);
       expect(await sut.findById(MISSING_ID)).toBeNull();
     });
@@ -165,16 +165,15 @@ describe('FinancialCategoryRepository (PostgreSQL)', () => {
       const created = await sut.create(category());
       await new Promise((resolve) => setTimeout(resolve, 10));
 
-      const updated = await sut.update(created.id, { type: 'INCOME', balance: 20.5 });
+      const updated = await sut.update(created.id, { type: 'INCOME' });
 
       expect(updated).toMatchObject({ id: created.id, name: 'HOME', type: 'INCOME' });
-      expect(updated.balance.toFixed(2)).toBe('20.50');
       expect(updated.createdAt).toEqual(created.createdAt);
       expect(updated.updatedAt.getTime()).toBeGreaterThan(created.updatedAt.getTime());
     });
 
     it('should translate a missing record (P2025) into a NotFoundError', async () => {
-      await expect(sut.update(MISSING_ID, { balance: 1 })).rejects.toBeInstanceOf(NotFoundError);
+      await expect(sut.update(MISSING_ID, { name: 'MISSING' })).rejects.toBeInstanceOf(NotFoundError);
       await expect(sut.delete(MISSING_ID)).rejects.toBeInstanceOf(NotFoundError);
     });
 

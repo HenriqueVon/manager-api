@@ -30,7 +30,6 @@ describe('FinancialBankAccountRepository (PostgreSQL)', () => {
     return {
       name                : 'MAIN ACCOUNT',
       type                : 'PERSONAL',
-      balance             : 0,
       ledgerId            : fixture.ledger.id,
       financialCurrencyId : fixture.real.id,
       ...overrides,
@@ -67,14 +66,14 @@ describe('FinancialBankAccountRepository (PostgreSQL)', () => {
   });
 
   describe('create and find', () => {
-    it('should store a record with a generated id and the balance as Decimal, and read back a column without balance as null', async () => {
-      const withBalance = await sut.create(account({ balance: 10.1 }));
+    it('should store a record with a generated id and the balance as Decimal starting at 0, and read back a column without balance as null', async () => {
+      const withBalance = await sut.create(account());
       const withoutBalance = await prisma.financialBankAccount.create({
         data: { name: 'EMPTY ACCOUNT', type: 'PERSONAL', ledgerId: fixture.ledger.id, financialCurrencyId: fixture.real.id },
       });
 
       expect(withBalance.id).toMatch(/^c[a-z0-9]{20,}$/);
-      expect(withBalance.balance?.toFixed(2)).toBe('10.10');
+      expect(withBalance.balance?.toFixed(2)).toBe('0.00');
       expect((await sut.findById(withoutBalance.id))?.balance).toBeNull();
       expect(await sut.findById(withBalance.id)).toEqual(withBalance);
       expect(await sut.findByName('MAIN ACCOUNT')).toEqual(withBalance);
@@ -118,7 +117,8 @@ describe('FinancialBankAccountRepository (PostgreSQL)', () => {
 
   describe('findMany', () => {
     async function seedThree() {
-      await sut.create(account({ name: 'A PERSONAL REAL', balance: 5 }));
+      const personal = await sut.create(account({ name: 'A PERSONAL REAL' }));
+      await prisma.financialBankAccount.update({ where: { id: personal.id }, data: { balance: 5 } });
       await sut.create(account({ name: 'B BUSINESS REAL', type: 'BUSINESS', ledgerId: fixture.otherLedger.id }));
       await sut.create(account({ name: 'C PERSONAL DOLLAR', financialCurrencyId: fixture.dollar.id }));
     }
@@ -151,10 +151,9 @@ describe('FinancialBankAccountRepository (PostgreSQL)', () => {
       const created = await sut.create(account());
       await new Promise((resolve) => setTimeout(resolve, 10));
 
-      const updated = await sut.update(created.id, { type: 'BUSINESS', balance: 20.5 });
+      const updated = await sut.update(created.id, { type: 'BUSINESS' });
 
       expect(updated).toMatchObject({ id: created.id, name: 'MAIN ACCOUNT', type: 'BUSINESS' });
-      expect(updated.balance?.toFixed(2)).toBe('20.50');
       expect(updated.createdAt).toEqual(created.createdAt);
       expect(updated.updatedAt.getTime()).toBeGreaterThan(created.updatedAt.getTime());
     });
@@ -163,7 +162,7 @@ describe('FinancialBankAccountRepository (PostgreSQL)', () => {
       await sut.create(account({ name: 'TAKEN' }));
       const other = await sut.create(account({ name: 'OTHER' }));
 
-      await expect(sut.update(MISSING_ID, { balance: 1 })).rejects.toBeInstanceOf(NotFoundError);
+      await expect(sut.update(MISSING_ID, { name: 'MISSING' })).rejects.toBeInstanceOf(NotFoundError);
       await expect(sut.delete(MISSING_ID)).rejects.toBeInstanceOf(NotFoundError);
       await expect(sut.update(other.id, { name: 'TAKEN' })).rejects.toBeInstanceOf(ConflictError);
     });

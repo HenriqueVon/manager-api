@@ -511,7 +511,7 @@ import { prisma } from '@services/database/prisma/prisma.client';
 | `findMany(filters, params)` | `findMany` + `count` | no |
 | `exists(id)` | `count({ where: { id } }) > 0` | no |
 
-[`prismaCall`](../src/shared/database/prisma/prisma-call.ts) converts Prisma `P2002` (unique violation) and `P2003` (foreign-key violation) into `ConflictError`, `P2025` (record to update or delete not found) into `NotFoundError`, and rethrows everything else unchanged. This is where update and delete get their 404, and where foreign-key and ledger-mismatch errors get their 409. Only `FinancialEntryRepository.createMany` uses `$transaction` (all the installments or none), and no repository uses raw SQL.
+[`prismaCall`](../src/shared/database/prisma/prisma-call.ts) converts Prisma `P2002` (unique violation) and `P2003` (foreign-key violation) into `ConflictError`, `P2025` (record to update or delete not found) into `NotFoundError`, and rethrows everything else unchanged. This is where update and delete get their 404, and where foreign-key and ledger-mismatch errors get their 409. `$transaction` is used by `FinancialEntryRepository` (`createMany`: all the installments or none; `payMany`) and by `FinancialFundTransactionRepository.create` (the insert and the balance recalculation together, with row locks through raw SQL, the only raw SQL in the repositories).
 
 ### Pagination, `findMany`, count (invariant)
 
