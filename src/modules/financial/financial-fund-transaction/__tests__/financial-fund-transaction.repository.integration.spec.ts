@@ -318,6 +318,52 @@ describe('FinancialFundTransactionRepository (PostgreSQL)', () => {
       expect(await balances()).toEqual(['185.00', '185.00', '185.00']);
       expect(await prisma.financialFundTransaction.count()).toBe(30);
     });
-  });
 
+    it('should recalculate the balances when a transaction is deleted, down to 0 when none is left', async () => {
+      const credit = await sut.create(transaction({ amountCredit: 100 }));
+      const debit = await sut.create(transaction({ amountCredit: 0, amountDebit: 30 }));
+
+      await sut.delete(debit.id);
+      expect(await balances()).toEqual(['100.00', '100.00', '100.00']);
+
+      await sut.delete(credit.id);
+      expect(await balances()).toEqual(['0.00', '0.00', '0.00']);
+    });
+
+    it('should leave the balances alone when the transaction to delete does not exist', async () => {
+      await sut.create(transaction({ amountCredit: 100 }));
+
+      await expect(sut.delete(MISSING_ID)).rejects.toBeInstanceOf(NotFoundError);
+
+      expect(await balances()).toEqual(['100.00', '100.00', '100.00']);
+    });
+
+    it('should recalculate every fund, category and bank account touched by a bulk delete', async () => {
+      const otherFund = await prisma.financialFund.create({ data: { name: 'OTHER', ledgerId: fixture.ledger.id, financialCurrencyId: fixture.fund.financialCurrencyId } });
+      const otherCategory = await prisma.financialCategory.create({ data: { name: 'OTHER', ledgerId: fixture.ledger.id, type: 'INCOME' } });
+
+      const first = await sut.create(transaction({ amountCredit: 100 }));
+      const second = await sut.create(transaction({ amountCredit: 40, financialFundId: otherFund.id, financialCategoryId: otherCategory.id }));
+      await sut.create(transaction({ amountCredit: 5 }));
+
+      await sut.deleteMany([first.id, second.id]);
+
+      expect(await balances()).toEqual(['5.00', '5.00', '5.00']);
+      expect((await prisma.financialFund.findUniqueOrThrow({ where: { id: otherFund.id } })).balance?.toFixed(2)).toBe('0.00');
+      expect((await prisma.financialCategory.findUniqueOrThrow({ where: { id: otherCategory.id } })).balance.toFixed(2)).toBe('0.00');
+    });
+
+    it('should keep the balances exact when inserts and deletes run at the same time', async () => {
+      const toDelete = await Promise.all(Array.from({ length: 10 }, () => sut.create(transaction({ amountCredit: 10 }))));
+
+      await Promise.all([
+        ...toDelete.slice(0, 5).map((created) => sut.delete(created.id)),
+        sut.deleteMany(toDelete.slice(5).map((created) => created.id)),
+        ...Array.from({ length: 10 }, () => sut.create(transaction({ amountCredit: 1 }))),
+      ]);
+
+      expect(await balances()).toEqual(['10.00', '10.00', '10.00']);
+      expect(await prisma.financialFundTransaction.count()).toBe(10);
+    });
+  });
 });

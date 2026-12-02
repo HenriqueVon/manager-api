@@ -4,43 +4,36 @@ import { FinancialFundTransaction, Prisma } from '@prisma/client';
 import { IFinancialFundTransactionRepository } from './ifinancial-fund-transaction.repository';
 import { CreateFinancialFundTransactionDto, UpdateFinancialFundTransactionDto } from '../dtos';
 import { prismaCall } from '@shared/database/prisma/prisma-call';
+import { NotFoundError } from '@shared/errors/app-error';
 import { DateRangeDto } from '@shared/dtos/date-range.dto';
 import { ListParamsDto } from '@shared/dtos/list-params.dto';
 import { PaginatedResponseDto } from '@shared/dtos/paginated-response.dto';
+
+// The rows whose balance a fund transaction changes
+interface BalanceOwners {
+  fundIds: string[];
+  categoryIds: string[];
+  bankAccountIds: string[];
+}
+
+const BALANCE_OWNER_COLUMNS = { financialFundId: true, financialCategoryId: true, financialBankAccountId: true } as const;
 
 @injectable()
 export class FinancialFundTransactionRepository implements IFinancialFundTransactionRepository {
   async create(data: CreateFinancialFundTransactionDto): Promise<FinancialFundTransaction> {
     return prismaCall(() => prisma.$transaction(async (tx) => {
-      // Lock the three balances in one fixed order (fund, category, bank account), so two concurrent inserts
-      // never wait on each other in a cycle. A row that does not exist locks nothing; the insert below then
-      // fails on the foreign key, as it did before.
-      await tx.$queryRaw`SELECT id FROM financial_funds WHERE id = ${data.financialFundId} FOR NO KEY UPDATE`;
-      await tx.$queryRaw`SELECT id FROM financial_categories WHERE id = ${data.financialCategoryId} FOR NO KEY UPDATE`;
-      await tx.$queryRaw`SELECT id FROM financial_bank_accounts WHERE id = ${data.financialBankAccountId} FOR NO KEY UPDATE`;
+      const owners: BalanceOwners = {
+        fundIds        : [data.financialFundId],
+        categoryIds    : [data.financialCategoryId],
+        bankAccountIds : [data.financialBankAccountId],
+      };
+
+      // A row that does not exist locks nothing; the insert then fails on the foreign key, as it did before.
+      await this.lockBalanceOwners(tx, owners);
 
       const transaction = await tx.financialFundTransaction.create({ data });
 
-      // Each balance is the total of the credits minus the debits of the transactions that point at the row,
-      // the new one included. The sum runs in the database, in numeric, never in JavaScript.
-      await tx.$executeRaw`
-        UPDATE financial_funds
-        SET balance = (
-          SELECT COALESCE(SUM(amount_credit - amount_debit), 0) FROM financial_fund_transactions WHERE financial_fund_id = ${data.financialFundId}
-        ), updated_at = now()
-        WHERE id = ${data.financialFundId}`;
-      await tx.$executeRaw`
-        UPDATE financial_categories
-        SET balance = (
-          SELECT COALESCE(SUM(amount_credit - amount_debit), 0) FROM financial_fund_transactions WHERE financial_category_id = ${data.financialCategoryId}
-        ), updated_at = now()
-        WHERE id = ${data.financialCategoryId}`;
-      await tx.$executeRaw`
-        UPDATE financial_bank_accounts
-        SET balance = (
-          SELECT COALESCE(SUM(amount_credit - amount_debit), 0) FROM financial_fund_transactions WHERE financial_bank_account_id = ${data.financialBankAccountId}
-        ), updated_at = now()
-        WHERE id = ${data.financialBankAccountId}`;
+      await this.recalculateBalances(tx, owners);
 
       return transaction;
     }));
@@ -104,7 +97,11 @@ export class FinancialFundTransactionRepository implements IFinancialFundTransac
   }
 
   async delete(id: string): Promise<void> {
-    await prismaCall(() => prisma.financialFundTransaction.delete({ where: { id } }));
+    const deleted = await this.deleteWithBalances([id]);
+
+    if (deleted === 0) {
+      throw new NotFoundError();
+    }
   }
 
   async findExistingIds(ids: string[]): Promise<string[]> {
@@ -117,11 +114,61 @@ export class FinancialFundTransactionRepository implements IFinancialFundTransac
   }
 
   async deleteMany(ids: string[]): Promise<void> {
-    await prismaCall(() => prisma.financialFundTransaction.deleteMany({ where: { id: { in: ids } } }));
+    await this.deleteWithBalances(ids);
   }
 
   async exists(id: string): Promise<boolean> {
     const count = await prisma.financialFundTransaction.count({ where: { id } });
     return count > 0;
+  }
+
+  // Deletes the transactions and recalculates the balances they were part of, in one database transaction.
+  // Returns how many were deleted: ids that do not exist are skipped.
+  private async deleteWithBalances(ids: string[]): Promise<number> {
+    return prismaCall(() => prisma.$transaction(async (tx) => {
+      const found = await tx.financialFundTransaction.findMany({ where: { id: { in: ids } }, select: BALANCE_OWNER_COLUMNS });
+      const owners = this.balanceOwnersOf(found);
+
+      await this.lockBalanceOwners(tx, owners);
+      const { count } = await tx.financialFundTransaction.deleteMany({ where: { id: { in: ids } } });
+      await this.recalculateBalances(tx, owners);
+
+      return count;
+    }));
+  }
+
+  private balanceOwnersOf(transactions: Array<{ financialFundId: string; financialCategoryId: string; financialBankAccountId: string }>): BalanceOwners {
+    const distinct = (values: string[]) => [...new Set(values)].sort();
+
+    return {
+      fundIds        : distinct(transactions.map((transaction) => transaction.financialFundId)),
+      categoryIds    : distinct(transactions.map((transaction) => transaction.financialCategoryId)),
+      bankAccountIds : distinct(transactions.map((transaction) => transaction.financialBankAccountId)),
+    };
+  }
+
+  // Locks the rows whose balance is about to change, always in the same order (fund, category, bank account,
+  // each one by id), so two concurrent requests never wait on each other in a cycle.
+  private async lockBalanceOwners(tx: Prisma.TransactionClient, owners: BalanceOwners): Promise<void> {
+    await tx.$queryRaw`SELECT id FROM financial_funds WHERE id = ANY(${owners.fundIds}::text[]) ORDER BY id FOR NO KEY UPDATE`;
+    await tx.$queryRaw`SELECT id FROM financial_categories WHERE id = ANY(${owners.categoryIds}::text[]) ORDER BY id FOR NO KEY UPDATE`;
+    await tx.$queryRaw`SELECT id FROM financial_bank_accounts WHERE id = ANY(${owners.bankAccountIds}::text[]) ORDER BY id FOR NO KEY UPDATE`;
+  }
+
+  // Each balance is the total of the credits minus the debits of the transactions that point at the row, as the
+  // database sees them inside this transaction. The sum runs in the database, in numeric, never in JavaScript.
+  private async recalculateBalances(tx: Prisma.TransactionClient, owners: BalanceOwners): Promise<void> {
+    await tx.$executeRaw`
+      UPDATE financial_funds AS owner
+      SET balance = COALESCE((SELECT SUM(amount_credit - amount_debit) FROM financial_fund_transactions WHERE financial_fund_id = owner.id), 0), updated_at = now()
+      WHERE owner.id = ANY(${owners.fundIds}::text[])`;
+    await tx.$executeRaw`
+      UPDATE financial_categories AS owner
+      SET balance = COALESCE((SELECT SUM(amount_credit - amount_debit) FROM financial_fund_transactions WHERE financial_category_id = owner.id), 0), updated_at = now()
+      WHERE owner.id = ANY(${owners.categoryIds}::text[])`;
+    await tx.$executeRaw`
+      UPDATE financial_bank_accounts AS owner
+      SET balance = COALESCE((SELECT SUM(amount_credit - amount_debit) FROM financial_fund_transactions WHERE financial_bank_account_id = owner.id), 0), updated_at = now()
+      WHERE owner.id = ANY(${owners.bankAccountIds}::text[])`;
   }
 }
