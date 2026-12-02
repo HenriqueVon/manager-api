@@ -116,7 +116,7 @@ A movement of money in a fund, on a date, through a bank account.
 - *Enforced:* exactly one of `amountCredit` / `amountDebit` is greater than 0 on create. Both are ≥ 0.
   - Known gap: on update, the rule is checked only when both amounts are sent ([ARCHITECTURE.md §15](ARCHITECTURE.md#15-known-architectural-inconsistencies)).
 - Belongs to a ledger and references a description, a fund, a category and a bank account. *Enforced:* the fund, the category and the bank account belong to the transaction's ledger.
-- *Enforced:* creating or deleting one (single or bulk) recalculates the `balance` of its fund, category and bank account in the same database transaction (see [Section 2.9](#29-cross-entity-rules)).
+- *Enforced:* creating, updating or deleting one (single or bulk) recalculates the `balance` of its fund, category and bank account in the same database transaction. An update that moves it to another fund, category or bank account recalculates both the old and the new one (see [Section 2.9](#29-cross-entity-rules)).
 - *Stored only:* `transactionDate` (date only), `additionalDescription`.
 
 ### 2.9 Cross-Entity Rules
@@ -128,8 +128,7 @@ A movement of money in a fund, on a date, through a bank account.
 - **Bulk delete.** Every record has `POST <path>/bulk-delete` (`{ "ids": [...] }`, from 1 to 100 ids, a repeated id is deleted once; `204`). All or none, and the error lists the ids that stopped it in `ids`: `404` when some id does not exist (checked first), `409` when some record is still referenced (same rule as *No orphan deletes*). Entries, fund transactions and payment methods are not referenced by anything, so only `404` applies. A category with subcategories counts as referenced even when its subcategories are in the same call: delete them first. If a record becomes used between the check and the delete, the database refuses the whole delete: the API answers a `409` without `ids`, and nothing is deleted.
 - **Normalized names.** Unique names are compared and stored trimmed and in upper case, e.g. `" europe "` → `EUROPE`. Known gap: category create, see [Section 2.6](#26-category-plano-de-contas).
 - **Balances come from fund transactions.** The `balance` of a fund, a category and a bank account is the sum of `amountCredit` minus `amountDebit` of the fund transactions that point at it, whatever their date. The opening balance does not exist and the API does not accept `balance`.
-  - Creating or deleting a fund transaction (single or bulk) locks the fund, category and bank account rows it touches (`SELECT ... FOR NO KEY UPDATE`, always fund, category, bank account, each by id), writes the transaction and recomputes those balances with `SUM`, all in one database transaction. Concurrent writes for the same row wait for each other, so no balance update is lost.
-  - Known gap: updating a fund transaction does not recalculate the balances yet, so they drift after an update. Rows created before this rule keep the balance they were stored with until the next transaction touches them; no backfill was done.
+  - Creating, updating or deleting a fund transaction (single or bulk) first locks the transaction rows it changes (`SELECT ... FOR NO KEY UPDATE`, by id), then the fund, category and bank account rows whose balance changes (always in that order, each by id), writes the transaction and recomputes those balances with `SUM`, all in one database transaction. Concurrent writes for the same row wait for each other, so no balance update is lost. Rows created before this rule keep the balance they were stored with until the next transaction touches them; no backfill was done.
   - Entries do not touch balances.
 
 ### 2.10 Open Questions
@@ -138,7 +137,6 @@ Decisions not taken yet. Do not implement an answer without a decision.
 
 | Question | Current behavior |
 |---|---|
-| Should update of a fund transaction recalculate the balances? | Only create and delete do |
 | Should a category balance include its subcategories? | No, only the transactions that point at the category |
 | Should bank account names be unique per ledger, like funds? | Unique across all ledgers |
 | Where is the payment method used (e.g. on entries)? | Not referenced by any record |

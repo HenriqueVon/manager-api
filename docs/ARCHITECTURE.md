@@ -314,7 +314,7 @@ The client lives in [`prisma.client.ts`](../src/services/database/prisma/prisma.
 - `exists(id)` → `count({ where: { id } }) > 0`;
 - in ledger, currency, payment-method and bank-account, `findByName(name)`; in description, `findByDescription(description)`. Both are `findUnique` on the unique column.
 
-All write operations go through `prismaCall`; no read operation does. Two repositories use `$transaction`: `FinancialEntryRepository.createMany` (to save the installments of an entry together) and `FinancialFundTransactionRepository` (`create`, `delete`, `deleteMany`: lock the fund, category and bank account rows, write the transaction and recompute their balances). Only the latter uses raw SQL (`SELECT ... FOR NO KEY UPDATE` and the balance `UPDATE`).
+All write operations go through `prismaCall`; no read operation does. Two repositories use `$transaction`: `FinancialEntryRepository.createMany` (to save the installments of an entry together) and `FinancialFundTransactionRepository` (`create`, `update`, `delete`, `deleteMany`: lock the fund, category and bank account rows, write the transaction and recompute their balances). Only the latter uses raw SQL (`SELECT ... FOR NO KEY UPDATE` and the balance `UPDATE`).
 
 ### `prismaCall`
 
@@ -679,7 +679,7 @@ These rules hold in **every** module without exception in the current code.
 2. **Route shape.** Every module router defines the same five endpoints, each composed as `validateRequest(...)` → `controllerAdapter(Controller, method)`.
 3. **Controllers depend only on use cases.** Controllers import only `express`, `tsyringe` and their module's use cases, and inject exactly the five use case classes.
 4. **One repository per use case.** All 45 use cases have exactly one `@inject`, a repository token, and a single public method `execute`.
-5. **Only repositories access the database.** The `prisma` client is imported only by the nine repository implementations. Only `FinancialEntryRepository` (`createMany`, `payMany`) and `FinancialFundTransactionRepository` (`create`, `delete`, `deleteMany`) use `$transaction`; raw SQL is used only by the latter.
+5. **Only repositories access the database.** The `prisma` client is imported only by the nine repository implementations. Only `FinancialEntryRepository` (`createMany`, `payMany`) and `FinancialFundTransactionRepository` (`create`, `update`, `delete`, `deleteMany`) use `$transaction`; raw SQL is used only by the latter.
 6. **Writes go through `prismaCall`; reads do not.** Each repository wraps exactly `create`, `update` and `delete`.
 7. **Module DTO files are `z.infer` of module schemas.**
 8. **No module imports another module.**
@@ -789,7 +789,7 @@ Listed factually. No fixes are proposed in this document.
 
 - There are no aggregates, value objects, domain services, domain events or repositories per aggregate.
 - Models are anemic Prisma records.
-- Cross-entity rules are not modeled in code: ledger consistency between related records is enforced only by database constraints, and balances are changed only by the create and the delete of a fund transaction, inside a database transaction (update does not recalculate them yet).
+- Cross-entity rules are not modeled in code: ledger consistency between related records is enforced only by database constraints, and balances are changed only by the create, update and delete of a fund transaction, inside a database transaction.
 - The domain vocabulary appears in names only.
 
 ---

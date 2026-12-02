@@ -16,7 +16,12 @@ interface BalanceOwners {
   bankAccountIds: string[];
 }
 
-const BALANCE_OWNER_COLUMNS = { financialFundId: true, financialCategoryId: true, financialBankAccountId: true } as const;
+// The fund, the category and the bank account a transaction belongs to
+interface TransactionOwners {
+  financialFundId: string;
+  financialCategoryId: string;
+  financialBankAccountId: string;
+}
 
 @injectable()
 export class FinancialFundTransactionRepository implements IFinancialFundTransactionRepository {
@@ -88,12 +93,34 @@ export class FinancialFundTransactionRepository implements IFinancialFundTransac
   }
 
   async update(id: string, data: UpdateFinancialFundTransactionDto): Promise<FinancialFundTransaction> {
-    return prismaCall(() =>
-      prisma.financialFundTransaction.update({
-        where: { id },
-        data,
-      })
-    );
+    return prismaCall(() => prisma.$transaction(async (tx) => {
+      // The transaction row is locked first, so its fund, category and bank account cannot change under us
+      const [current] = await this.lockTransactions(tx, [id]);
+
+      if (!current) {
+        throw new NotFoundError();
+      }
+
+      // Both the old and the new owners change: a transaction moved to another category takes its amount out of
+      // the old category and into the new one. Owners that did not change are counted once.
+      const owners = this.balanceOwnersOf([
+        current,
+        {
+          financialFundId        : data.financialFundId ?? current.financialFundId,
+          financialCategoryId    : data.financialCategoryId ?? current.financialCategoryId,
+          financialBankAccountId : data.financialBankAccountId ?? current.financialBankAccountId,
+        },
+      ]);
+
+      // A new owner that does not exist locks nothing; the update then fails on the foreign key
+      await this.lockBalanceOwners(tx, owners);
+
+      const transaction = await tx.financialFundTransaction.update({ where: { id }, data });
+
+      await this.recalculateBalances(tx, owners);
+
+      return transaction;
+    }));
   }
 
   async delete(id: string): Promise<void> {
@@ -126,7 +153,7 @@ export class FinancialFundTransactionRepository implements IFinancialFundTransac
   // Returns how many were deleted: ids that do not exist are skipped.
   private async deleteWithBalances(ids: string[]): Promise<number> {
     return prismaCall(() => prisma.$transaction(async (tx) => {
-      const found = await tx.financialFundTransaction.findMany({ where: { id: { in: ids } }, select: BALANCE_OWNER_COLUMNS });
+      const found = await this.lockTransactions(tx, ids);
       const owners = this.balanceOwnersOf(found);
 
       await this.lockBalanceOwners(tx, owners);
@@ -137,7 +164,20 @@ export class FinancialFundTransactionRepository implements IFinancialFundTransac
     }));
   }
 
-  private balanceOwnersOf(transactions: Array<{ financialFundId: string; financialCategoryId: string; financialBankAccountId: string }>): BalanceOwners {
+  // Locks the transactions (by id, so concurrent requests lock them in the same order) before the rows of their
+  // owners, and returns who the owners are. Without it, an update that moves a transaction could run between
+  // this read and the lock of the owners, and a delete would then recalculate the wrong ones. Ids that do not
+  // exist are not returned.
+  private async lockTransactions(tx: Prisma.TransactionClient, ids: string[]): Promise<TransactionOwners[]> {
+    return tx.$queryRaw<TransactionOwners[]>`
+      SELECT financial_fund_id AS "financialFundId", financial_category_id AS "financialCategoryId", financial_bank_account_id AS "financialBankAccountId"
+      FROM financial_fund_transactions
+      WHERE id = ANY(${ids}::text[])
+      ORDER BY id
+      FOR NO KEY UPDATE`;
+  }
+
+  private balanceOwnersOf(transactions: TransactionOwners[]): BalanceOwners {
     const distinct = (values: string[]) => [...new Set(values)].sort();
 
     return {

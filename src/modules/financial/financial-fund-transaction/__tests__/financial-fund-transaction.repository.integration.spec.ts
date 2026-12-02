@@ -365,5 +365,71 @@ describe('FinancialFundTransactionRepository (PostgreSQL)', () => {
       expect(await balances()).toEqual(['10.00', '10.00', '10.00']);
       expect(await prisma.financialFundTransaction.count()).toBe(10);
     });
+
+    it('should recalculate the old and the new owners when an update moves a transaction', async () => {
+      const otherFund = await prisma.financialFund.create({ data: { name: 'OTHER', ledgerId: fixture.ledger.id, financialCurrencyId: fixture.fund.financialCurrencyId } });
+      const otherCategory = await prisma.financialCategory.create({ data: { name: 'OTHER', ledgerId: fixture.ledger.id, type: 'INCOME' } });
+      const otherAccount = await prisma.financialBankAccount.create({
+        data: { name: 'OTHER ACCOUNT', type: 'PERSONAL', ledgerId: fixture.ledger.id, financialCurrencyId: fixture.fund.financialCurrencyId },
+      });
+      const moved = await sut.create(transaction({ amountCredit: 100 }));
+      await sut.create(transaction({ amountCredit: 5 }));
+
+      await sut.update(moved.id, { financialFundId: otherFund.id, financialCategoryId: otherCategory.id, financialBankAccountId: otherAccount.id });
+
+      expect(await balances()).toEqual(['5.00', '5.00', '5.00']);
+      expect((await prisma.financialFund.findUniqueOrThrow({ where: { id: otherFund.id } })).balance?.toFixed(2)).toBe('100.00');
+      expect((await prisma.financialCategory.findUniqueOrThrow({ where: { id: otherCategory.id } })).balance.toFixed(2)).toBe('100.00');
+      expect((await prisma.financialBankAccount.findUniqueOrThrow({ where: { id: otherAccount.id } })).balance?.toFixed(2)).toBe('100.00');
+    });
+
+    it('should recalculate only the category that changed when an update moves a transaction between categories', async () => {
+      const otherCategory = await prisma.financialCategory.create({ data: { name: 'OTHER', ledgerId: fixture.ledger.id, type: 'INCOME' } });
+      const moved = await sut.create(transaction({ amountCredit: 100 }));
+
+      await sut.update(moved.id, { financialCategoryId: otherCategory.id });
+
+      expect(await balances()).toEqual(['100.00', '0.00', '100.00']);
+      expect((await prisma.financialCategory.findUniqueOrThrow({ where: { id: otherCategory.id } })).balance.toFixed(2)).toBe('100.00');
+    });
+
+    it('should recalculate the balances when an update changes the amounts, including from credit to debit', async () => {
+      const created = await sut.create(transaction({ amountCredit: 100 }));
+
+      await sut.update(created.id, { amountCredit: 60 });
+      expect(await balances()).toEqual(['60.00', '60.00', '60.00']);
+
+      await sut.update(created.id, { amountCredit: 0, amountDebit: 25 });
+      expect(await balances()).toEqual(['-25.00', '-25.00', '-25.00']);
+    });
+
+    it('should leave every balance as it was when the update fails or the transaction does not exist', async () => {
+      const created = await sut.create(transaction({ amountCredit: 100 }));
+
+      await expect(sut.update(created.id, { amountCredit: 1, financialCategoryId: fixture.otherCategory.id })).rejects.toBeInstanceOf(ConflictError);
+      await expect(sut.update(created.id, { financialFundId: MISSING_ID })).rejects.toBeInstanceOf(ConflictError);
+      await expect(sut.update(MISSING_ID, { amountCredit: 1 })).rejects.toBeInstanceOf(NotFoundError);
+
+      expect(await balances()).toEqual(['100.00', '100.00', '100.00']);
+    });
+
+    it('should keep the balances exact when updates, deletes and inserts run at the same time', async () => {
+      const otherCategory = await prisma.financialCategory.create({ data: { name: 'OTHER', ledgerId: fixture.ledger.id, type: 'INCOME' } });
+      const created = await Promise.all(Array.from({ length: 12 }, () => sut.create(transaction({ amountCredit: 10 }))));
+
+      await Promise.all([
+        ...created.slice(0, 4).map((item) => sut.update(item.id, { financialCategoryId: otherCategory.id })),
+        ...created.slice(4, 8).map((item) => sut.update(item.id, { amountCredit: 20 })),
+        ...created.slice(8, 10).map((item) => sut.delete(item.id)),
+        sut.deleteMany(created.slice(10).map((item) => item.id)),
+        ...Array.from({ length: 5 }, () => sut.create(transaction({ amountCredit: 1 }))),
+      ]);
+
+      // 4 x 10 (moved) + 4 x 20 + 5 x 1 = 125, of which 40 moved to the other category
+      const [fund, category, bankAccount] = await balances();
+      expect([fund, bankAccount]).toEqual(['125.00', '125.00']);
+      expect(category).toBe('85.00');
+      expect((await prisma.financialCategory.findUniqueOrThrow({ where: { id: otherCategory.id } })).balance.toFixed(2)).toBe('40.00');
+    });
   });
 });
