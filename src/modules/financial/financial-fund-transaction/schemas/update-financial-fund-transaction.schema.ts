@@ -5,7 +5,7 @@ export const updateFinancialFundTransactionSchema = z
     transactionDate        : z.iso.date({ error: 'TransactionDate must be a valid ISO date' }).transform((value) => new Date(value)).optional(),
     amountCredit           : z.number().nonnegative().optional(),
     amountDebit            : z.number().nonnegative().optional(),
-    additionalDescription  : z.string().min(2, 'AdditionalDescription must have at least 2 characters').max(100, 'AdditionalDescription must have at most 100 characters').optional(),
+    additionalDescription  : z.string().min(2, 'AdditionalDescription must have at least 2 characters').max(100, 'AdditionalDescription must have at most 100 characters').optional().nullable(),
     ledgerId               : z.string().optional(),
     financialDescriptionId : z.string().optional(),
     financialFundId        : z.string().optional(),

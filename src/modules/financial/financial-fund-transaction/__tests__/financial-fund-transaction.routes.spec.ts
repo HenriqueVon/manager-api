@@ -195,6 +195,14 @@ describe('FinancialFundTransaction routes', () => {
       expect(requestReceived.body.amountDebit).toBe(0);
     });
 
+    it('should accept a body without additionalDescription', async () => {
+      const response = await request(app)
+        .post('/financial/funds/transactions')
+        .send({ ...validBody, additionalDescription: undefined });
+
+      expect(response.status).toBe(201);
+    });
+
     it('should return 400 when transactionDate is invalid', async () => {
       const response = await request(app)
         .post('/financial/funds/transactions')
@@ -289,6 +297,18 @@ describe('FinancialFundTransaction routes', () => {
       expect(requestReceived.body).toEqual({
         additionalDescription: 'UPDATED DESCRIPTION',
       });
+    });
+
+    it('should allow clearing additionalDescription with null', async () => {
+      const response = await request(app)
+        .patch(`/financial/funds/transactions/${validCuid}`)
+        .send({ additionalDescription: null });
+
+      expect(response.status).toBe(200);
+
+      const requestReceived = controllerSpy.mock.calls[0][1] as Request;
+
+      expect(requestReceived.body).toEqual({ additionalDescription: null });
     });
 
     it('should return 400 when body is empty', async () => {

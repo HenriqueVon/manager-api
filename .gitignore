@@ -142,3 +142,6 @@ vite.config.ts.timestamp-*
 .build
 .serverless
 /src/generated/prisma
+
+# Local claude files
+.claude
