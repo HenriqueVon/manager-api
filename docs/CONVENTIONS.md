@@ -469,7 +469,7 @@ Confirmed issues present in the committed code. Do not use them as references.
 - [ ] OpenAPI updated if the contract changed (paths, response schemas, examples, status codes).
 - [ ] Tests added/updated (use case specs, route spec, OpenAPI contract table for new modules).
 - [ ] `npm run lint` (0 errors, no new warnings), `npm run check:ts`, `npm run test:run` pass.
-- [ ] Migration committed and `prisma generate` run when `schema.prisma` changed.
+- [ ] Migration committed and `prisma generate` run when `schema.prisma` changed; [DATA-MODEL.md](DATA-MODEL.md) describes the change.
 - [ ] Env vars wired in `env.ts`, `.env.example`, `serverless.yml` and CI when added.
 - [ ] Central registrations done: `shared/container`, `routes.ts`, `docs/openapi/modules.ts`, `tags.ts`.
 - [ ] Diff reviewed; no debug code; nothing from [Section 19](#19-code-that-should-not-be-copied) copied.

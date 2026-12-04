@@ -244,7 +244,7 @@ Schemas           ──► zod; @prisma/client enums (ledger, bank-account, cat
 ### Module isolation
 
 - No module imports another module, either through `@modules/...` or through relative paths.
-- Relationships between resources exist only in the database schema (foreign keys in [`schema.prisma`](../src/services/database/prisma/schema.prisma)).
+- Relationships between resources exist only in the database schema (foreign keys in [`schema.prisma`](../src/services/database/prisma/schema.prisma)); every table, column and constraint is described in [DATA-MODEL.md](DATA-MODEL.md).
 
 ### Where dependency inversion exists
 
