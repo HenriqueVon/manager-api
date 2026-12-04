@@ -377,8 +377,8 @@ References between ledger-scoped records use **composite foreign keys** that inc
 
 - The database blocks a category that is its own parent with `CHECK (parent_category_id IS NULL OR parent_category_id <> id)`. Prisma has no native CHECK, so the constraint exists only in the migration `add_category_no_self_parent_check`.
 - Cycles longer than one level and the parent/child `type` rule are checked by the category use cases (`409`):
-  - `UpdateFinancialCategoryUseCase` walks from the new parent up to the root with `findById` and rejects reaching the category itself. Changing `type` is rejected while subcategories of another type exist.
-  - `CreateFinancialCategoryUseCase` and `UpdateFinancialCategoryUseCase` reject a parent with another `type`.
+  - `UpdateFinancialCategoryUseCase` walks from the new parent up to the root with `findById` and rejects reaching the category itself. Changing `type` is rejected while subcategories with a type not allowed under the new one exist.
+  - `CreateFinancialCategoryUseCase` and `UpdateFinancialCategoryUseCase` reject a parent with an incompatible `type` (same `type`, or an `INCOME_EXPENSE` parent; rule in `category-type-compatibility.ts`).
   - These checks are separate reads before the write, not atomic with it: two concurrent re-parentings can still create a cycle. Use a transaction with row locks or a trigger if that becomes real.
 
 ### Prisma models as application entities

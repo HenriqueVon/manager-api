@@ -4,6 +4,7 @@ import { IFinancialCategoryRepository } from '../repositories/ifinancial-categor
 import { FINANCIAL_CATEGORY_REPOSITORY } from '../repositories/financial-category.tokens';
 import { FinancialCategory, FinancialCategoryType } from '@prisma/client';
 import { ConflictError } from '@shared/errors/app-error';
+import { INCOMPATIBLE_TYPE_MESSAGE, isTypeAllowedUnderParent } from './category-type-compatibility';
 
 @injectable()
 export class UpdateFinancialCategoryUseCase {
@@ -64,8 +65,8 @@ export class UpdateFinancialCategoryUseCase {
     if (parentCategoryId) {
       const parent = await this.financialCategoryRepository.findById(parentCategoryId);
 
-      if (parent && parent.type !== type) {
-        throw new ConflictError('A financial category must have the same type as its parent category.');
+      if (parent && !isTypeAllowedUnderParent(type, parent.type)) {
+        throw new ConflictError(INCOMPATIBLE_TYPE_MESSAGE);
       }
 
       if (parent && input.parentCategoryId !== undefined) {
@@ -98,9 +99,12 @@ export class UpdateFinancialCategoryUseCase {
   }
 
   private async assertChildrenHaveType(id: string, type: FinancialCategoryType): Promise<void> {
-    const otherTypes = Object.values(FinancialCategoryType).filter((other) => other !== type);
+    // Children may have any type under an INCOME_EXPENSE parent, so nothing can be violated.
+    const childTypesNotAllowed = Object.values(FinancialCategoryType).filter(
+      (childType) => !isTypeAllowedUnderParent(childType, type)
+    );
 
-    for (const otherType of otherTypes) {
+    for (const otherType of childTypesNotAllowed) {
       const children = await this.financialCategoryRepository.findMany(
         { parentCategoryId: id, type: otherType },
         { limit: 1 }

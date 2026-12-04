@@ -85,13 +85,13 @@ A pool of money with a purpose, e.g. basic expenses, emergency fund, vacation fu
 
 A node of the chart of accounts, used to classify movements, e.g. Supermarket under Expenses.
 
-- Belongs to a ledger. *Enforced:* `type` is `INCOME` or `EXPENSE`.
+- Belongs to a ledger. *Enforced:* `type` is `INCOME`, `EXPENSE` or `INCOME_EXPENSE`. `INCOME_EXPENSE` is for categories that are both receivable and payable, e.g. CDBs or transfers between accounts.
 - Categories form a **hierarchy** through an optional parent. A category without a parent is a root category.
 - *Enforced:* the parent belongs to the same ledger. A category that has subcategories cannot be deleted.
 - *Enforced:* `name` is unique among siblings (same ledger and parent).
   - Known gaps, listed in [ARCHITECTURE.md §15](ARCHITECTURE.md#15-known-architectural-inconsistencies): duplicate root names are not blocked by the database, and create stores the non-normalized name.
 - *Enforced:* `balance` starts at 0 and is only changed by fund transactions, counting only the transactions that point at this category, not its subcategories (see [Section 2.9](#29-cross-entity-rules)). The API does not accept it.
-- *Enforced:* a category cannot be its own parent (database `CHECK`) or be moved under one of its descendants (cycle). A subcategory has the same `type` as its parent: creating, moving or changing the `type` of a category that would break this is rejected (`409`).
+- *Enforced:* a category cannot be its own parent (database `CHECK`) or be moved under one of its descendants (cycle). A subcategory has the same `type` as its parent, except under an `INCOME_EXPENSE` parent, which accepts children of any `type`. An `INCOME_EXPENSE` category can only be a root or under an `INCOME_EXPENSE` parent. Creating, moving or changing the `type` of a category that would break this is rejected (`409`).
   - The cycle and `type` checks are not atomic with the write. Rows created before this rule may already break the `type` rule; no data migration was done.
 
 ### 2.7 Entry (Contas a pagar e receber)
