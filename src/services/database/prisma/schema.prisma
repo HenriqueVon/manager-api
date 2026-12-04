@@ -124,6 +124,7 @@ model FinancialFund {
 enum FinancialCategoryType {
   INCOME
   EXPENSE
+  INCOME_EXPENSE
 }
 
 model FinancialCategory {

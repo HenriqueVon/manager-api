@@ -8,6 +8,7 @@ How to operate in this repository. The detailed rules live in `docs/`; this file
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): how to work here, with commands, step-by-step guides and pitfalls.
 - [docs/CONVENTIONS.md](docs/CONVENTIONS.md): the rules new code must follow (MUST / SHOULD / AVOID).
 - [docs/DOMAIN.md](docs/DOMAIN.md): business concepts and rules per module, marked as enforced, stored only or open.
+- [docs/DATA-MODEL.md](docs/DATA-MODEL.md): every table, column, constraint and enum, as they are today.
 - [docs/SERVERLESS.md](docs/SERVERLESS.md): how the API behaves on AWS Lambda (database connections, limits, observability) and what is not configured yet. Read it when changing `serverless.yml`, the pool or the deploy.
 
 Read the sections relevant to the task before editing.
@@ -94,7 +95,10 @@ Update documentation only when the change actually alters:
 - development workflow → `docs/DEVELOPMENT.md`;
 - a convention → `docs/CONVENTIONS.md`;
 - a business rule or domain concept → `docs/DOMAIN.md`;
+- a model, column, enum, CHECK, index or foreign key → `docs/DATA-MODEL.md`;
 - Lambda settings (`serverless.yml`, pool, limits, throttling) → `docs/SERVERLESS.md`.
+
+`src/__tests__/docs-coverage.spec.ts` fails when a model, column or enum value is missing from `docs/DATA-MODEL.md`; what the document says is still reviewed by hand.
 
 Internal changes that do not alter documented behavior or rules do not require doc updates.
 
@@ -155,4 +159,5 @@ The user reviews and commits manually.
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
 - [docs/CONVENTIONS.md](docs/CONVENTIONS.md)
 - [docs/DOMAIN.md](docs/DOMAIN.md)
+- [docs/DATA-MODEL.md](docs/DATA-MODEL.md)
 - [docs/SERVERLESS.md](docs/SERVERLESS.md)

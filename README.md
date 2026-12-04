@@ -63,6 +63,7 @@ A push to `develop` deploys the `dev` stage; a push to `main` deploys `prod` (Gi
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the system is built today |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | How to work in the repository |
 | [docs/CONVENTIONS.md](docs/CONVENTIONS.md) | Rules for new code |
+| [docs/DATA-MODEL.md](docs/DATA-MODEL.md) | Every table, column, constraint and enum of the database |
 | [CLAUDE.md](CLAUDE.md) | Instructions for Claude Code |
 
 ## License

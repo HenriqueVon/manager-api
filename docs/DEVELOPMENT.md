@@ -822,6 +822,7 @@ Pull requests to `develop` or `main` run the `validate` job (lint, type check, u
    - Wrap the SQL of the generated `migration.sql` in `BEGIN;` and `COMMIT;`, so a failure leaves no partial changes. Keep the explanatory comment above `BEGIN;`.
    - If the migration can fail on existing data (new unique or foreign key constraints), list the diagnostic queries in the comment at the top of the file.
    - Commit the generated folder under `migrations/`.
+   - Describe every new model, column, enum value, CHECK, index and foreign key in [DATA-MODEL.md](DATA-MODEL.md); `docs-coverage.spec.ts` fails when a model, column or enum value is missing.
 3. **Prisma generate:**
    ```bash
    npm run prisma:generate
@@ -919,6 +920,7 @@ When adding a required variable, check all four places.
 19. **Logging with `console`, or logging request data.** Use `logger`, which writes one JSON line and adds the request id, and never log a header, a body, a query string, a key or a connection string ([CONVENTIONS.md §16](CONVENTIONS.md#16-formatting-and-static-analysis)). In a spec that goes through `app`, spy on `console.info` too: the access log writes a line for every request.
 20. **Losing the request id in a new place.** The request context starts in `requestContainerMiddleware`, after the body parser, because the parser continues from a stream event that would drop a context started earlier. Code that runs before it, or in an event listener such as `res.on('finish')`, gets no id from the context and must pass `requestId` explicitly, as `accessLogMiddleware` and `errorHandler` do.
 21. **A Prisma or `@prisma/adapter-pg` update that changes the error shape.** `prismaCall` reads the columns of a unique violation from `meta.driverAdapterError.cause.constraint.fields` (or `meta.target`). With `@prisma/adapter-pg` 7.3, the version locked here, the real error has `fields`; with 7.10 (the version of the API template) it has `{ index: '<constraint name>' }` instead, and the log would lose the columns. The mocked `prisma-call.spec.ts` cannot notice; `ledger.repository.integration.spec.ts` fails, so run the integration job before merging a Prisma update.
+22. **The runtime DMMF of Prisma 7 lists no enums.** `Prisma.dmmf.datamodel.enums` is empty (and it does not describe unique constraints either), so a spec that loops over it checks nothing and passes. Read the enums from `$Enums` of `@prisma/client` (`Object.keys($Enums.LedgerType)`) and assert that the list is not empty, as `docs-coverage.spec.ts` does.
 
 ---
 
