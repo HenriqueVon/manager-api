@@ -27,7 +27,7 @@ Every table, column, constraint and enum of the database, as the code has them t
 | --- | --- | --- |
 | `LedgerType` | `FIAT`, `CRYPTO`, `MIXED` | `ledgers.type` |
 | `FinancialBankAccountType` | `PERSONAL`, `BUSINESS` | `financial_bank_accounts.type` |
-| `FinancialCategoryType` | `INCOME`, `EXPENSE` | `financial_categories.type` |
+| `FinancialCategoryType` | `INCOME`, `EXPENSE`, `INCOME_EXPENSE` | `financial_categories.type` |
 | `FinancialEntryType` | `PAYABLE`, `RECEIVABLE` | `financial_entries.type` |
 
 ## Tables

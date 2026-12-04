@@ -4,6 +4,7 @@ import { IFinancialCategoryRepository } from './../repositories/ifinancial-categ
 import { FINANCIAL_CATEGORY_REPOSITORY } from '../repositories/financial-category.tokens';
 import { CreateFinancialCategoryDto } from '../dtos';
 import { ConflictError } from '@shared/errors/app-error';
+import { INCOMPATIBLE_TYPE_MESSAGE, isTypeAllowedUnderParent } from './category-type-compatibility';
 
 @injectable()
 export class CreateFinancialCategoryUseCase {
@@ -33,8 +34,8 @@ export class CreateFinancialCategoryUseCase {
       const parent = await this.financialCategoryRepository.findById(input.parentCategoryId);
 
       // A missing parent is left to the foreign key, which prismaCall translates to 409.
-      if (parent && parent.type !== input.type) {
-        throw new ConflictError('A financial category must have the same type as its parent category.');
+      if (parent && !isTypeAllowedUnderParent(input.type, parent.type)) {
+        throw new ConflictError(INCOMPATIBLE_TYPE_MESSAGE);
       }
     }
 

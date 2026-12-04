@@ -351,7 +351,7 @@ describe('UpdateFinancialCategoryUseCase', () => {
       await expect(
         sut.execute('category-a', { parentCategoryId: 'category-b' })
       ).rejects.toMatchObject({
-        message: 'A financial category must have the same type as its parent category.',
+        message: 'A financial category must have a type compatible with its parent category.',
       });
 
       expect(repo.update).not.toHaveBeenCalled();
@@ -367,7 +367,7 @@ describe('UpdateFinancialCategoryUseCase', () => {
       await expect(
         sut.execute('category-a', { type: 'INCOME' as any })
       ).rejects.toMatchObject({
-        message: 'A financial category must have the same type as its parent category.',
+        message: 'A financial category must have a type compatible with its parent category.',
       });
 
       expect(repo.update).not.toHaveBeenCalled();
@@ -398,6 +398,58 @@ describe('UpdateFinancialCategoryUseCase', () => {
       await sut.execute('category-a', { type: 'INCOME' as any });
 
       expect(repo.update).toHaveBeenCalledWith('category-a', { type: 'INCOME' });
+    });
+
+    it('should allow moving an EXPENSE category under an INCOME_EXPENSE parent', async () => {
+      givenCategories(
+        category('category-a', null, 'EXPENSE'),
+        category('category-b', null, 'INCOME_EXPENSE')
+      );
+      (repo.update as any).mockResolvedValue(category('category-a', 'category-b', 'EXPENSE'));
+
+      await sut.execute('category-a', { parentCategoryId: 'category-b' });
+
+      expect(repo.update).toHaveBeenCalledWith('category-a', { parentCategoryId: 'category-b' });
+    });
+
+    it('should throw ConflictError when moving an INCOME_EXPENSE category under an EXPENSE parent', async () => {
+      givenCategories(
+        category('category-a', null, 'INCOME_EXPENSE'),
+        category('category-b', null, 'EXPENSE')
+      );
+
+      await expect(
+        sut.execute('category-a', { parentCategoryId: 'category-b' })
+      ).rejects.toMatchObject({
+        message: 'A financial category must have a type compatible with its parent category.',
+      });
+
+      expect(repo.update).not.toHaveBeenCalled();
+    });
+
+    it('should throw ConflictError when an INCOME_EXPENSE parent becomes INCOME while it has INCOME_EXPENSE children', async () => {
+      givenCategories(category('category-a', null, 'INCOME_EXPENSE'));
+      (repo.findMany as any).mockImplementation(async (filter: { type: string }) =>
+        filter.type === 'INCOME_EXPENSE' ? { items: [], total: 1 } : { items: [], total: 0 }
+      );
+
+      await expect(
+        sut.execute('category-a', { type: 'INCOME' as any })
+      ).rejects.toMatchObject({
+        message: 'A financial category cannot change type while it has subcategories of another type.',
+      });
+
+      expect(repo.update).not.toHaveBeenCalled();
+    });
+
+    it('should allow a category with children to become INCOME_EXPENSE', async () => {
+      givenCategories(category('category-a', null, 'EXPENSE'));
+      (repo.update as any).mockResolvedValue(category('category-a', null, 'INCOME_EXPENSE'));
+
+      await sut.execute('category-a', { type: 'INCOME_EXPENSE' as any });
+
+      expect(repo.findMany).not.toHaveBeenCalled();
+      expect(repo.update).toHaveBeenCalledWith('category-a', { type: 'INCOME_EXPENSE' });
     });
 
     it('should leave a missing category to update()', async () => {

@@ -163,12 +163,54 @@ describe('CreateFinancialCategoryUseCase', () => {
     } as any;
 
     await expect(sut.execute(input)).rejects.toMatchObject({
-      message: 'A financial category must have the same type as its parent category.',
+      message: 'A financial category must have a type compatible with its parent category.',
     });
 
     expect(repo.findById).toHaveBeenCalledWith('parent-category-1');
     expect(repo.create).not.toHaveBeenCalled();
   });
+
+  it.each([
+    { childType: 'INCOME', parentType: 'INCOME_EXPENSE' },
+    { childType: 'EXPENSE', parentType: 'INCOME_EXPENSE' },
+    { childType: 'INCOME_EXPENSE', parentType: 'INCOME_EXPENSE' },
+  ])('should create a $childType child under an $parentType parent', async ({ childType, parentType }) => {
+    (repo.findMany as any).mockResolvedValue({ items: [], total: 0 });
+    (repo.findById as any).mockResolvedValue({ id: 'parent-category-1', type: parentType });
+    (repo.create as any).mockResolvedValue({ id: 'category-2' });
+
+    const input = {
+      ledgerId         : 'ledger-1',
+      parentCategoryId : 'parent-category-1',
+      name             : 'CDB',
+      type             : childType,
+    } as any;
+
+    await sut.execute(input);
+
+    expect(repo.create).toHaveBeenCalledWith(input);
+  });
+
+  it.each(['INCOME', 'EXPENSE'])(
+    'should throw ConflictError when an INCOME_EXPENSE category is created under a %s parent',
+    async (parentType) => {
+      (repo.findMany as any).mockResolvedValue({ items: [], total: 0 });
+      (repo.findById as any).mockResolvedValue({ id: 'parent-category-1', type: parentType });
+
+      const input = {
+        ledgerId         : 'ledger-1',
+        parentCategoryId : 'parent-category-1',
+        name             : 'CDB',
+        type             : 'INCOME_EXPENSE',
+      } as any;
+
+      await expect(sut.execute(input)).rejects.toMatchObject({
+        message: 'A financial category must have a type compatible with its parent category.',
+      });
+
+      expect(repo.create).not.toHaveBeenCalled();
+    }
+  );
 
   it('should leave a missing parent to the foreign key', async () => {
     (repo.findMany as any).mockResolvedValue({
